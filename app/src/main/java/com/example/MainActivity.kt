@@ -117,6 +117,7 @@ import com.example.ui.auth.signOutFromGoogle
 import com.example.util.FlcoNotificationHelper
 import com.example.util.FlcoSoundEffects
 import com.example.util.observeTapSound
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AllStatementsScreen
@@ -200,6 +201,8 @@ fun FlcoTournamentApp() {
     var isGoogleSignInBusy by remember { mutableStateOf(false) }
     var googleAuthError by remember { mutableStateOf<String?>(null) }
 
+    var activeGoogleSignInJob by remember { mutableStateOf<Job?>(null) }
+
     // Holds security key entered in the hidden AuthScreen dialog while Google Sign-In completes
     var pendingAdminPassword by remember { mutableStateOf<String?>(null) }
     var showAuthScreenInsteadOfShell by rememberSaveable { mutableStateOf(false) }
@@ -217,25 +220,36 @@ fun FlcoTournamentApp() {
         }
     }
 
+    fun cancelActiveGoogleSignIn() {
+        activeGoogleSignInJob?.cancel()
+        activeGoogleSignInJob = null
+        isGoogleSignInBusy = false
+        pendingAdminPassword = null
+    }
+
     fun triggerGoogleSignIn(forConsoleWithKey: String? = null) {
+        activeGoogleSignInJob?.cancel()
         googleAuthError = null
         isGoogleSignInBusy = true
         pendingAdminPassword = forConsoleWithKey
-        onGoogleSignInClicked(
+        activeGoogleSignInJob = onGoogleSignInClicked(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = { user ->
+                activeGoogleSignInJob = null
                 isGoogleSignInBusy = false
                 if (user != null) {
                     showAuthScreenInsteadOfShell = false
                 }
             },
             onAuthError = { msg ->
+                activeGoogleSignInJob = null
                 isGoogleSignInBusy = false
                 pendingAdminPassword = null
                 googleAuthError = msg
             },
             onAuthCancelled = {
+                activeGoogleSignInJob = null
                 isGoogleSignInBusy = false
                 pendingAdminPassword = null
             },
@@ -268,6 +282,7 @@ fun FlcoTournamentApp() {
                 openHiddenConsoleOnAuth = false
                 triggerGoogleSignIn(null)
             },
+            onCancelSignIn = { cancelActiveGoogleSignIn() },
             onHiddenConsoleSignInAndUnlock = { enteredKey ->
                 val cleanKey = enteredKey.trim()
                 if (cleanKey.isEmpty()) {

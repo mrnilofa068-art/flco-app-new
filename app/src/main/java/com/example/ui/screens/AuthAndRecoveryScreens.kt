@@ -104,6 +104,7 @@ fun AuthScreen(
     openHiddenConsoleInitially: Boolean = false,
     onClearError: () -> Unit,
     onPlayerGoogleSignIn: () -> Unit,
+    onCancelSignIn: () -> Unit = {},
     onHiddenConsoleSignInAndUnlock: (String) -> Unit,
     onHiddenConsoleSwitchGoogle: () -> Unit
 ) {
@@ -373,6 +374,25 @@ fun AuthScreen(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
+                    }
+                }
+
+                AnimatedVisibility(visible = isBusy) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Google অ্যাকাউন্টে কানেক্ট হচ্ছে...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyberGold
+                        )
+                        TextButton(
+                            onClick = onCancelSignIn,
+                            modifier = Modifier.testTag("google_signin_reset_button")
+                        ) {
+                            Text("Cancel / Retry", color = EmberOrangeBright)
+                        }
                     }
                 }
 
