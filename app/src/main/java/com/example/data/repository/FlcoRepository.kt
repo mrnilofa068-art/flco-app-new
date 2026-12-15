@@ -9,6 +9,8 @@ import com.example.data.local.GiftTransferEntity
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PromoBannerEntity
+import com.example.data.local.PromoPlacement
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
@@ -255,6 +257,28 @@ class FlcoRepository(
                 }
                 .catch { error ->
                     logAndRethrowIfNeeded(error, OperationType.GET, docRef.path, uid)
+                }
+        )
+    }
+
+    fun observePromoBanners(): Flow<List<PromoBannerEntity>> = flow {
+        val uid = requireUserId()
+        val path = "promo_banners"
+        emitAll(
+            db.collection(path)
+                .limit(30)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PromoBannerEntity::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<PromoBannerEntity> { it.sortOrder }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.LIST, path, uid)
                 }
         )
     }
@@ -1072,6 +1096,102 @@ class FlcoRepository(
         }
     }
 
+    suspend fun updateRegistrationRoster(
+        tournamentId: String,
+        inGameName: String,
+        ffUid: String,
+        teammateUids: List<String> = emptyList(),
+        teammateNames: List<String> = emptyList()
+    ): Result<Unit> {
+        val cleanIgn = inGameName.replace(",", " ").trim()
+        val cleanUid = ffUid.replace(",", "").trim()
+        val sanitizedNames = teammateNames.map { it.replace(",", " ").trim() }
+        val sanitizedUids = teammateUids.map { it.replace(",", "").trim() }
+
+        if (!isValidFreeFireName(cleanIgn)) {
+            return Result.failure(
+                IllegalArgumentException("অবশ্যই Player 1 এর Free Fire Game ID Name (কমপক্ষে ২ অক্ষর) দিতে হবে।")
+            )
+        }
+        if (!isValidFreeFireUid(cleanUid)) {
+            return Result.failure(
+                IllegalArgumentException("অবশ্যই Player 1 এর সঠিক Free Fire UID (কমপক্ষে ৫ ডিজিট সংখ্যা) দিতে হবে।")
+            )
+        }
+
+        val path = "registrations/${tournamentId}"
+        return try {
+            val uid = requireUserId()
+            val playerRef = db.collection("players").document(uid)
+            val tourRef = db.collection("tournaments").document(tournamentId)
+            val regRef = db.collection("registrations").document("${tournamentId}_$uid")
+
+            db.runTransaction { tx ->
+                val player = tx.get(playerRef).toObject(
+                    UserEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Player account not found.")
+                if (player.banned) {
+                    error("Account ${player.userId} is banned.")
+                }
+
+                val tournament = tx.get(tourRef).toObject(
+                    TournamentEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Tournament not found.")
+
+                if (!canEditRegistrationRoster(tournament, System.currentTimeMillis())) {
+                    error("ম্যাচ শুরু হওয়ার ১০ মিনিট আগে নাম ও Free Fire UID পরিবর্তনের সময় শেষ হয়ে গেছে।")
+                }
+
+                val regSnap = tx.get(regRef)
+                val reg = regSnap.toObject(
+                    RegistrationEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Your match registration was not found.")
+
+                if (reg.authUid != uid) {
+                    error("You can only edit your own registered roster.")
+                }
+
+                val requiredTeamSize = reg.teamSize.coerceIn(1, 4)
+                val requiredTeammates = (requiredTeamSize - 1).coerceAtLeast(0)
+                val cleanTeammatesUids = sanitizedUids.take(requiredTeammates)
+                val cleanTeammatesNames = sanitizedNames.take(requiredTeammates)
+
+                if (cleanTeammatesNames.size < requiredTeammates || cleanTeammatesNames.any { !isValidFreeFireName(it) }) {
+                    error("$requiredTeamSize জন প্লেয়ারের সবার Free Fire Game ID Name দিতে হবে।")
+                }
+                if (cleanTeammatesUids.size < requiredTeammates || cleanTeammatesUids.any { !isValidFreeFireUid(it) }) {
+                    error("$requiredTeamSize জন প্লেয়ারের সবার সঠিক Free Fire UID (সংখ্যা) দিতে হবে।")
+                }
+
+                val allUids = listOf(cleanUid) + cleanTeammatesUids
+                if (allUids.distinct().size != allUids.size) {
+                    error("প্রতিটি প্লেয়ারের জন্য আলাদা Free Fire UID দিতে হবে।")
+                }
+
+                tx.update(
+                    regRef,
+                    mapOf(
+                        "inGameName" to cleanIgn.take(40),
+                        "ffUid" to cleanUid.take(30),
+                        "teammateNames" to cleanTeammatesNames.joinToString(", ").take(200),
+                        "teammateUids" to cleanTeammatesUids.joinToString(", ").take(160),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun savePaymentNumbers(numbers: PaymentNumbers): Result<Unit> {
         val path = "config/payment_numbers"
         return try {
@@ -1113,6 +1233,135 @@ class FlcoRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun savePromoBanner(
+        bannerId: String?,
+        placement: String,
+        title: String,
+        subtitle: String,
+        ctaLabel: String,
+        targetAction: String,
+        actionUrl: String,
+        imageUrl: String,
+        imageBase64: String,
+        active: Boolean,
+        sortOrder: Int
+    ): Result<Unit> {
+        val cleanPlacement = when (placement.trim().uppercase()) {
+            PromoPlacement.WELCOME -> PromoPlacement.WELCOME
+            PromoPlacement.BOTH -> PromoPlacement.BOTH
+            else -> PromoPlacement.HOME
+        }
+        val cleanAction = targetAction.trim().lowercase().let {
+            if (it in setOf("matches", "live", "refer", "payments", "support", "url", "none")) it else "matches"
+        }
+        val cleanTitle = title.trim().take(80)
+        val cleanSubtitle = subtitle.trim().take(180)
+        val cleanCta = ctaLabel.trim().take(40)
+        val cleanActionUrl = actionUrl.trim().take(500)
+        val cleanImageUrl = imageUrl.trim().take(500)
+        val cleanBase64 = imageBase64.trim()
+
+        if (cleanBase64.isEmpty() && cleanImageUrl.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please pick an image from your gallery or enter an image URL."))
+        }
+        if (cleanBase64.length > 420_000) {
+            return Result.failure(IllegalArgumentException("Selected image is too large. Please pick a smaller image."))
+        }
+        if (cleanImageUrl.isNotEmpty() &&
+            !cleanImageUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanImageUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return Result.failure(IllegalArgumentException("Image URL must start with https:// or http://"))
+        }
+        if (cleanAction == "url" && cleanActionUrl.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Enter the advertisement link URL."))
+        }
+
+        val cleanId = bannerId?.trim()?.takeIf { it.isNotEmpty() }
+        val path = if (cleanId == null) "promo_banners" else "promo_banners/$cleanId"
+        return try {
+            requireUserId()
+            val safeOrder = sortOrder.coerceIn(1, 999)
+            if (cleanId == null) {
+                db.collection("promo_banners").document().set(
+                    mapOf(
+                        "placement" to cleanPlacement,
+                        "title" to cleanTitle,
+                        "subtitle" to cleanSubtitle,
+                        "ctaLabel" to cleanCta,
+                        "targetAction" to cleanAction,
+                        "actionUrl" to cleanActionUrl,
+                        "imageUrl" to cleanImageUrl,
+                        "imageBase64" to cleanBase64,
+                        "active" to active,
+                        "sortOrder" to safeOrder,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                db.collection("promo_banners").document(cleanId).update(
+                    mapOf(
+                        "placement" to cleanPlacement,
+                        "title" to cleanTitle,
+                        "subtitle" to cleanSubtitle,
+                        "ctaLabel" to cleanCta,
+                        "targetAction" to cleanAction,
+                        "actionUrl" to cleanActionUrl,
+                        "imageUrl" to cleanImageUrl,
+                        "imageBase64" to cleanBase64,
+                        "active" to active,
+                        "sortOrder" to safeOrder,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePromoBannerActive(bannerId: String, active: Boolean): Result<Unit> {
+        val cleanId = bannerId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Invalid banner ID."))
+        val path = "promo_banners/$cleanId"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePromoBanner(bannerId: String): Result<Unit> {
+        val cleanId = bannerId.trim()
+        if (cleanId.isEmpty()) return Result.failure(IllegalArgumentException("Invalid banner ID."))
+        val path = "promo_banners/$cleanId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -2130,6 +2379,22 @@ class FlcoRepository(
     }
 
     companion object {
+        const val ROSTER_EDIT_CUTOFF_MS = 600_000L // 10 minutes before match start
+
+        fun canEditRegistrationRoster(
+            tournament: TournamentEntity,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (tournament.status != TournamentStatus.UPCOMING) return false
+            val startMs = resolveMatchStartEpochMs(
+                matchStartEpochMs = tournament.matchStartEpochMs,
+                matchTimeText = tournament.matchTimeText,
+                anchorEpochMs = tournament.createdAt?.toDate()?.time ?: nowMs
+            )
+            if (startMs <= 0L) return true
+            return (startMs - nowMs) > ROSTER_EDIT_CUTOFF_MS
+        }
+
         fun formatSequentialUserId(sequenceNumber: Long): String {
             return sequenceNumber.toString().padStart(10, '0')
         }

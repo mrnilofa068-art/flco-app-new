@@ -93,6 +93,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.AppSettings
 import com.example.data.local.LeaderboardEntryEntity
+import com.example.data.local.PromoBannerEntity
+import com.example.data.local.PromoPlacement
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
@@ -120,7 +122,9 @@ import com.example.ui.theme.SlateSurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.util.PromoBannerImage
 import com.example.util.observeTapSound
+import com.example.util.openExternalAdUrl
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -130,7 +134,11 @@ data class PromoSlide(
     val subtitle: String,
     val ctaLabel: String,
     @DrawableRes val imageRes: Int,
-    val targetAction: String
+    val targetAction: String,
+    val imageUrl: String = "",
+    val imageBase64: String = "",
+    val actionUrl: String = "",
+    val isCustomAd: Boolean = false
 )
 
 private val defaultPromoSlides = listOf(
@@ -157,17 +165,42 @@ private val defaultPromoSlides = listOf(
     )
 )
 
+private fun PromoBannerEntity.toPromoSlide(): PromoSlide = PromoSlide(
+    title = title,
+    subtitle = subtitle,
+    ctaLabel = ctaLabel,
+    imageRes = R.drawable.img_hero_arena_1796888545911,
+    targetAction = targetAction,
+    imageUrl = imageUrl,
+    imageBase64 = imageBase64,
+    actionUrl = actionUrl,
+    isCustomAd = true
+)
+
 @Composable
 fun HeroPromoCarousel(
+    customBanners: List<PromoBannerEntity> = emptyList(),
     onAction: (String) -> Unit
 ) {
-    val pagerState = rememberPagerState(pageCount = { defaultPromoSlides.size })
+    val context = LocalContext.current
+    val slides = remember(customBanners) {
+        val activeHome = customBanners.filter {
+            it.active && (it.placement == PromoPlacement.HOME || it.placement == PromoPlacement.BOTH)
+        }
+        if (activeHome.isNotEmpty()) activeHome.map { it.toPromoSlide() } else defaultPromoSlides
+    }
+    val pagerState = rememberPagerState(pageCount = { slides.size })
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(4200)
-            val next = (pagerState.currentPage + 1) % defaultPromoSlides.size
-            pagerState.animateScrollToPage(next)
+    LaunchedEffect(slides.size) {
+        if (pagerState.currentPage >= slides.size) {
+            pagerState.scrollToPage(0)
+        }
+        if (slides.size > 1) {
+            while (true) {
+                delay(4200)
+                val next = (pagerState.currentPage + 1) % slides.size
+                pagerState.animateScrollToPage(next)
+            }
         }
     }
 
@@ -179,91 +212,115 @@ fun HeroPromoCarousel(
                 .height(148.dp)
                 .clip(RoundedCornerShape(18.dp))
         ) { page ->
-            val slide = defaultPromoSlides[page]
+            val slide = slides[page.coerceIn(0, slides.lastIndex)]
+            val hasText = slide.title.isNotBlank() || slide.subtitle.isNotBlank()
+            val hasCta = slide.ctaLabel.isNotBlank()
             Card(
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.45f)),
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onAction(slide.targetAction) }
+                    .clickable {
+                        if (slide.targetAction == "url" && slide.actionUrl.isNotBlank()) {
+                            openExternalAdUrl(context, slide.actionUrl)
+                        } else if (slide.targetAction != "none") {
+                            onAction(slide.targetAction)
+                        }
+                    }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Image(
-                        painter = painterResource(id = slide.imageRes),
-                        contentDescription = slide.title,
+                    PromoBannerImage(
+                        imageBase64 = slide.imageBase64,
+                        imageUrl = slide.imageUrl,
+                        fallbackRes = slide.imageRes,
+                        contentDescription = slide.title.ifBlank { "FLCO Promo Banner" },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        ObsidianBg.copy(alpha = 0.94f),
-                                        ObsidianBg.copy(alpha = 0.72f),
-                                        Color.Transparent
+                    if (hasText || !slide.isCustomAd) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            ObsidianBg.copy(alpha = 0.94f),
+                                            ObsidianBg.copy(alpha = 0.72f),
+                                            Color.Transparent
+                                        )
                                     )
                                 )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth(0.76f)) {
-                            Text(
-                                text = slide.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = CyberGold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = slide.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            color = CyberGold,
-                            shape = RoundedCornerShape(8.dp)
+                        )
+                    }
+                    if (hasText || hasCta) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(14.dp),
+                            verticalArrangement = if (hasText) Arrangement.SpaceBetween else Arrangement.Bottom
                         ) {
-                            Text(
-                                text = slide.ctaLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = InkDark,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            if (hasText) {
+                                Column(modifier = Modifier.fillMaxWidth(0.76f)) {
+                                    if (slide.title.isNotBlank()) {
+                                        Text(
+                                            text = slide.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CyberGold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    }
+                                    if (slide.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = slide.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasCta) {
+                                Surface(
+                                    color = CyberGold,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = slide.ctaLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = InkDark,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(defaultPromoSlides.size) { index ->
-                val active = pagerState.currentPage == index
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 3.dp)
-                        .height(6.dp)
-                        .width(if (active) 20.dp else 6.dp)
-                        .clip(CircleShape)
-                        .background(if (active) CyberGold else SlateOutline)
-                )
+        if (slides.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(slides.size) { index ->
+                    val active = pagerState.currentPage == index
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .height(6.dp)
+                            .width(if (active) 20.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) CyberGold else SlateOutline)
+                    )
+                }
             }
         }
     }
@@ -271,11 +328,34 @@ fun HeroPromoCarousel(
 
 @Composable
 fun WelcomePromoDialog(
+    customBanners: List<PromoBannerEntity> = emptyList(),
     onDismiss: () -> Unit,
     onAction: (String) -> Unit
 ) {
-    val pagerState = rememberPagerState(pageCount = { defaultPromoSlides.size })
+    val context = LocalContext.current
+    val slides = remember(customBanners) {
+        val activeWelcome = customBanners.filter {
+            it.active && (it.placement == PromoPlacement.WELCOME || it.placement == PromoPlacement.BOTH)
+        }
+        if (activeWelcome.isNotEmpty()) activeWelcome.map { it.toPromoSlide() } else defaultPromoSlides
+    }
+    val pagerState = rememberPagerState(pageCount = { slides.size })
     val scope = rememberCoroutineScope()
+
+    BackHandler(onBack = onDismiss)
+
+    LaunchedEffect(slides.size) {
+        if (pagerState.currentPage >= slides.size) {
+            pagerState.scrollToPage(0)
+        }
+        if (slides.size > 1) {
+            while (true) {
+                delay(4200L)
+                val next = (pagerState.currentPage + 1) % slides.size
+                pagerState.animateScrollToPage(next)
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -339,105 +419,143 @@ fun WelcomePromoDialog(
                             .fillMaxSize()
                             .clip(RoundedCornerShape(16.dp))
                     ) { page ->
-                        val slide = defaultPromoSlides[page]
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            Image(
-                                painter = painterResource(id = slide.imageRes),
-                                contentDescription = slide.title,
+                        val slide = slides[page.coerceIn(0, slides.lastIndex)]
+                        val hasText = slide.title.isNotBlank() || slide.subtitle.isNotBlank()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable {
+                                    if (slide.targetAction == "url" && slide.actionUrl.isNotBlank()) {
+                                        onDismiss()
+                                        openExternalAdUrl(context, slide.actionUrl)
+                                    } else if (slide.targetAction != "none") {
+                                        onDismiss()
+                                        onAction(slide.targetAction)
+                                    }
+                                }
+                        ) {
+                            PromoBannerImage(
+                                imageBase64 = slide.imageBase64,
+                                imageUrl = slide.imageUrl,
+                                fallbackRes = slide.imageRes,
+                                contentDescription = slide.title.ifBlank { "FLCO Welcome Ad" },
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.Transparent,
-                                                ObsidianBg.copy(alpha = 0.75f),
-                                                ObsidianBg.copy(alpha = 0.96f)
+                            if (hasText || !slide.isCustomAd) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color.Transparent,
+                                                    ObsidianBg.copy(alpha = 0.75f),
+                                                    ObsidianBg.copy(alpha = 0.96f)
+                                                )
                                             )
                                         )
-                                    )
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(14.dp)
-                            ) {
-                                Text(
-                                    text = slide.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = CyberGold
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = slide.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextPrimary
-                                )
+                            }
+                            if (hasText) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(14.dp)
+                                ) {
+                                    if (slide.title.isNotBlank()) {
+                                        Text(
+                                            text = slide.title,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CyberGold
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                    }
+                                    if (slide.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = slide.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                val prev = if (pagerState.currentPage == 0) defaultPromoSlides.lastIndex else pagerState.currentPage - 1
-                                pagerState.animateScrollToPage(prev)
-                            }
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 4.dp)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianBg.copy(alpha = 0.65f))
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous", tint = TextPrimary)
-                    }
+                    if (slides.size > 1) {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val prev = if (pagerState.currentPage == 0) slides.lastIndex else pagerState.currentPage - 1
+                                    pagerState.animateScrollToPage(prev)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 4.dp)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianBg.copy(alpha = 0.65f))
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous", tint = TextPrimary)
+                        }
 
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                val next = (pagerState.currentPage + 1) % defaultPromoSlides.size
-                                pagerState.animateScrollToPage(next)
-                            }
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianBg.copy(alpha = 0.65f))
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next", tint = TextPrimary)
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val next = (pagerState.currentPage + 1) % slides.size
+                                    pagerState.animateScrollToPage(next)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 4.dp)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(ObsidianBg.copy(alpha = 0.65f))
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next", tint = TextPrimary)
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                if (slides.size > 1) {
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    repeat(defaultPromoSlides.size) { index ->
-                        val active = pagerState.currentPage == index
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 3.dp)
-                                .height(6.dp)
-                                .width(if (active) 22.dp else 7.dp)
-                                .clip(CircleShape)
-                                .background(if (active) CyberGold else SlateOutline)
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        repeat(slides.size) { index ->
+                            val active = pagerState.currentPage == index
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 3.dp)
+                                    .height(6.dp)
+                                    .width(if (active) 22.dp else 7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) CyberGold else SlateOutline)
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val currentSlide = defaultPromoSlides[pagerState.currentPage]
+                val currentSlide = slides[pagerState.currentPage.coerceIn(0, slides.lastIndex)]
+                val resolvedCtaLabel = currentSlide.ctaLabel.ifBlank {
+                    when (currentSlide.targetAction) {
+                        "url" -> "Open Ad"
+                        "none" -> "Got It"
+                        "refer" -> "Refer & Earn"
+                        "support" -> "Support"
+                        "payments" -> "Open Wallet"
+                        "live" -> "Watch Live"
+                        else -> "Explore Matches"
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onDismiss,
@@ -450,13 +568,17 @@ fun WelcomePromoDialog(
                     Button(
                         onClick = {
                             onDismiss()
-                            onAction(currentSlide.targetAction)
+                            if (currentSlide.targetAction == "url" && currentSlide.actionUrl.isNotBlank()) {
+                                openExternalAdUrl(context, currentSlide.actionUrl)
+                            } else if (currentSlide.targetAction != "none") {
+                                onAction(currentSlide.targetAction)
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = CyberGold, contentColor = InkDark),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1.4f).height(46.dp)
                     ) {
-                        Text(currentSlide.ctaLabel, fontWeight = FontWeight.Bold)
+                        Text(resolvedCtaLabel, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

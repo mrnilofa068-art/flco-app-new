@@ -8,6 +8,7 @@ import com.example.data.local.AppSettings
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.UserEntity
@@ -123,6 +124,13 @@ class FlcoViewModel(
             emit(AppSettings())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+
+    val promoBanners: StateFlow<List<PromoBannerEntity>> = repository.observePromoBanners()
+        .catch { err ->
+            unwrapFirestoreError(err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val leaderboardEntries: StateFlow<List<LeaderboardEntryEntity>> = repository.observeLeaderboard()
         .catch { err ->
@@ -348,6 +356,31 @@ class FlcoViewModel(
         }
     }
 
+    fun updateRegistrationRoster(
+        tournamentId: String,
+        inGameName: String,
+        ffUid: String,
+        teammateUids: List<String> = emptyList(),
+        teammateNames: List<String> = emptyList()
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateRegistrationRoster(
+                tournamentId = tournamentId,
+                inGameName = inGameName,
+                ffUid = ffUid,
+                teammateUids = teammateUids,
+                teammateNames = teammateNames
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                emitSuccess("Free Fire নাম ও UID আপডেট হয়েছে!")
+            }.onFailure { err ->
+                emitError(err.message ?: "নাম ও UID পরিবর্তন করা যায়নি।")
+            }
+        }
+    }
+
     fun requestDeposit(amountText: String, method: String, senderNumber: String, trxId: String) {
         val amount = amountText.toDoubleOrNull()
         if (amount == null) {
@@ -469,6 +502,66 @@ class FlcoViewModel(
             )
                 .onSuccess { emitSuccess("Support & Guide settings saved live!") }
                 .onFailure { emitError(it.message ?: "Could not save app settings.") }
+        }
+    }
+
+    fun savePromoBanner(
+        bannerId: String?,
+        placement: String,
+        title: String,
+        subtitle: String,
+        ctaLabel: String,
+        targetAction: String,
+        actionUrl: String,
+        imageUrl: String,
+        imageBase64: String,
+        active: Boolean,
+        sortOrder: Int
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.savePromoBanner(
+                    bannerId = bannerId,
+                    placement = placement,
+                    title = title,
+                    subtitle = subtitle,
+                    ctaLabel = ctaLabel,
+                    targetAction = targetAction,
+                    actionUrl = actionUrl,
+                    imageUrl = imageUrl,
+                    imageBase64 = imageBase64,
+                    active = active,
+                    sortOrder = sortOrder
+                )
+                    .onSuccess {
+                        emitSuccess(
+                            if (bannerId.isNullOrBlank()) "Ad banner launched live!"
+                            else "Ad banner updated!"
+                        )
+                    }
+                    .onFailure { emitError(it.message ?: "Could not save ad banner.") }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun togglePromoBannerActive(bannerId: String, active: Boolean) {
+        viewModelScope.launch {
+            repository.togglePromoBannerActive(bannerId, active)
+                .onSuccess {
+                    emitSuccess(if (active) "Ad banner activated!" else "Ad banner paused")
+                }
+                .onFailure { emitError(it.message ?: "Could not update ad status.") }
+        }
+    }
+
+    fun deletePromoBanner(bannerId: String) {
+        viewModelScope.launch {
+            repository.deletePromoBanner(bannerId)
+                .onSuccess { emitSuccess("Ad banner deleted") }
+                .onFailure { emitError(it.message ?: "Could not delete ad banner.") }
         }
     }
 

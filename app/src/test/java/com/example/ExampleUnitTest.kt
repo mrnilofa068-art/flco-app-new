@@ -244,5 +244,33 @@ class ExampleUnitTest {
         assertEquals("৪", FlcoRepository.toBengaliDigits(4))
         assertEquals("১২", FlcoRepository.toBengaliDigits(12))
     }
+
+    @Test
+    fun `canEditRegistrationRoster allows edits strictly earlier than 10 minutes before match start`() {
+        val nowMs = 1_765_600_000_000L
+        val elevenMinsLater = TournamentEntity(
+            id = "t1",
+            status = com.example.data.local.TournamentStatus.UPCOMING,
+            matchStartEpochMs = nowMs + 660_000L
+        )
+        val exactlyTenMinsLater = TournamentEntity(
+            id = "t2",
+            status = com.example.data.local.TournamentStatus.UPCOMING,
+            matchStartEpochMs = nowMs + 600_000L
+        )
+        val nineMinsLater = TournamentEntity(
+            id = "t3",
+            status = com.example.data.local.TournamentStatus.UPCOMING,
+            matchStartEpochMs = nowMs + 540_000L
+        )
+        val liveMatch = elevenMinsLater.copy(status = com.example.data.local.TournamentStatus.LIVE)
+        val completedMatch = elevenMinsLater.copy(status = com.example.data.local.TournamentStatus.COMPLETED)
+
+        assertTrue(FlcoRepository.canEditRegistrationRoster(elevenMinsLater, nowMs))
+        assertFalse(FlcoRepository.canEditRegistrationRoster(exactlyTenMinsLater, nowMs))
+        assertFalse(FlcoRepository.canEditRegistrationRoster(nineMinsLater, nowMs))
+        assertFalse(FlcoRepository.canEditRegistrationRoster(liveMatch, nowMs))
+        assertFalse(FlcoRepository.canEditRegistrationRoster(completedMatch, nowMs))
+    }
 }
 

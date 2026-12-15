@@ -92,6 +92,32 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidPromoBanner(data) {
+      return data.keys().hasAll([
+               'placement', 'title', 'subtitle', 'ctaLabel', 'targetAction',
+               'actionUrl', 'imageUrl', 'imageBase64', 'active', 'sortOrder',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'placement', 'title', 'subtitle', 'ctaLabel', 'targetAction',
+               'actionUrl', 'imageUrl', 'imageBase64', 'active', 'sortOrder',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.placement in ['HOME', 'WELCOME', 'BOTH'] &&
+             data.title is string && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 180 &&
+             data.ctaLabel is string && data.ctaLabel.size() <= 40 &&
+             data.targetAction in ['matches', 'live', 'refer', 'payments', 'support', 'url', 'none'] &&
+             data.actionUrl is string && data.actionUrl.size() <= 500 &&
+             data.imageUrl is string && data.imageUrl.size() <= 500 &&
+             data.imageBase64 is string && data.imageBase64.size() <= 420000 &&
+             (data.imageBase64.size() > 0 || data.imageUrl.size() > 0) &&
+             data.active is bool &&
+             data.sortOrder is int && data.sortOrder >= 1 && data.sortOrder <= 999 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidCounter(data) {
       return data.keys().hasAll(['nextSeq', 'updatedAt']) &&
              data.keys().hasOnly(['nextSeq', 'updatedAt']) &&
@@ -585,13 +611,43 @@ service cloud.firestore {
                          (incoming().teamSize == 4 && incoming().teammateUids.matches('^[0-9]{5,15}, ?[0-9]{5,15}, ?[0-9]{5,15}$') && incoming().teammateNames.matches('^[^,]{2,}, ?[^,]{2,}, ?[^,]{2,}$'))
                        );
 
-      allow update: if isAdmin() &&
+      allow update: if isSignedIn() &&
                        isValidId(regId) &&
                        isValidRegistration(incoming()) &&
                        incoming().authUid == existing().authUid &&
                        incoming().tournamentId == existing().tournamentId &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt;
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           !playerIsBanned(request.auth.uid) &&
+                           existing().authUid == request.auth.uid &&
+                           incoming().teamSize == existing().teamSize &&
+                           incoming().slotNumber == existing().slotNumber &&
+                           incoming().killsAwarded == existing().killsAwarded &&
+                           incoming().prizeWon == existing().prizeWon &&
+                           incoming().get('entryFeePaid', 0) == existing().get('entryFeePaid', 0) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'inGameName', 'ffUid', 'teammateNames', 'teammateUids', 'updatedAt'
+                           ]) &&
+                           exists(/databases/$(database)/documents/tournaments/$(existing().tournamentId)) &&
+                           get(/databases/$(database)/documents/tournaments/$(existing().tournamentId)).data.status == 'UPCOMING' &&
+                           (
+                             !('matchStartEpochMs' in get(/databases/$(database)/documents/tournaments/$(existing().tournamentId)).data) ||
+                             get(/databases/$(database)/documents/tournaments/$(existing().tournamentId)).data.matchStartEpochMs == 0 ||
+                             request.time.toMillis() <= get(/databases/$(database)/documents/tournaments/$(existing().tournamentId)).data.matchStartEpochMs - 600000
+                           ) &&
+                           'teammateNames' in incoming() &&
+                           incoming().inGameName.size() >= 2 &&
+                           incoming().ffUid.matches('^[0-9]{5,15}$') &&
+                           (
+                             (incoming().teamSize == 1 && incoming().teammateUids == '' && incoming().teammateNames == '') ||
+                             (incoming().teamSize == 2 && incoming().teammateUids.matches('^[0-9]{5,15}$') && incoming().teammateNames.size() >= 2 && !incoming().teammateNames.matches('.*,.*')) ||
+                             (incoming().teamSize == 4 && incoming().teammateUids.matches('^[0-9]{5,15}, ?[0-9]{5,15}, ?[0-9]{5,15}$') && incoming().teammateNames.matches('^[^,]{2,}, ?[^,]{2,}, ?[^,]{2,}$'))
+                           )
+                         )
+                       );
 
       allow delete: if isAdmin() && isValidId(regId);
     }
@@ -683,6 +739,14 @@ service cloud.firestore {
                            ])
                          )
                        );
+    }
+
+    match /promo_banners/{bannerId} {
+      allow get: if isSignedIn() && isValidId(bannerId);
+      allow list: if isSignedIn() && ((request.query.limit != null && request.query.limit <= 30) || isAdmin());
+      allow create: if isAdmin() && isValidId(bannerId) && isValidPromoBanner(incoming());
+      allow update: if isAdmin() && isValidId(bannerId) && isValidPromoBanner(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(bannerId);
     }
   }
 }

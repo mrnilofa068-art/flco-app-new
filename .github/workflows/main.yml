@@ -35,27 +35,23 @@ jobs:
           fi
 
       - name: Ensure Firebase Config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -f "google-services.json" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GitHub Secret."
+            elif [ -f "google-services.json" ]; then
               cp "google-services.json" app/google-services.json
               echo "Copied google-services.json from repo root."
-            elif [ -f "google-services (7) (1).json" ]; then
-              cp "google-services (7) (1).json" app/google-services.json
-              echo "Copied google-services (7) (1).json from repo root."
-            elif [ -f "public/assets/aistudio/google-services__8__03cc8fce.json" ]; then
-              cp "public/assets/aistudio/google-services__8__03cc8fce.json" app/google-services.json
-              echo "Copied Firebase config from public/assets/aistudio/."
-            elif [ -f "public/assets/aistudio/google-services__7__03cc8fce.json" ]; then
-              cp "public/assets/aistudio/google-services__7__03cc8fce.json" app/google-services.json
-              echo "Copied fallback Firebase config from public/assets/aistudio/."
             else
-              ROOT_CFG=$(find . -maxdepth 1 -name "google-services*.json" | head -n 1)
-              if [ -n "$ROOT_CFG" ]; then
-                cp "$ROOT_CFG" app/google-services.json
-                echo "Copied $ROOT_CFG to app/google-services.json."
+              FOUND_CFG=$(find . -maxdepth 4 -name "google-services*.json" | head -n 1)
+              if [ -n "$FOUND_CFG" ]; then
+                cp "$FOUND_CFG" app/google-services.json
+                echo "Copied $FOUND_CFG to app/google-services.json."
               else
-                echo "ERROR: app/google-services.json is missing!"
+                echo "ERROR: app/google-services.json is missing! Upload google-services.json into app/ (or repo root) on GitHub."
                 exit 1
               fi
             fi

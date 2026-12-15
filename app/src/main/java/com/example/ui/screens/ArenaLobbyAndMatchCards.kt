@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
@@ -124,6 +125,7 @@ data class ArenaModeCategory(
 
 object ArenaModeCatalog {
     const val ALL_KEY = "ALL"
+    const val LIVE_KEY = "LIVE"
 
     val modes: List<ArenaModeCategory> = listOf(
         ArenaModeCategory(
@@ -207,6 +209,7 @@ object ArenaModeCatalog {
 
     fun matchesCategory(tournament: TournamentEntity, modeKey: String): Boolean {
         if (modeKey == ALL_KEY) return true
+        if (modeKey == LIVE_KEY) return tournament.status == TournamentStatus.LIVE
         val category = modes.firstOrNull { it.key == modeKey } ?: return true
         val raw = tournament.mode.trim()
         return category.matchKeys.any { key -> raw.equals(key, ignoreCase = true) }
@@ -214,6 +217,7 @@ object ArenaModeCatalog {
 
     fun categoryTitle(modeKey: String): String {
         if (modeKey == ALL_KEY) return "ALL MATCHES"
+        if (modeKey == LIVE_KEY) return "LIVE MATCHES"
         return modes.firstOrNull { it.key == modeKey }?.title ?: "FREE FIRE MATCHES"
     }
 
@@ -244,6 +248,7 @@ object ArenaModeCatalog {
 fun SelectModeView(
     user: UserEntity,
     tournaments: List<TournamentEntity>,
+    promoBanners: List<PromoBannerEntity> = emptyList(),
     onSelectMode: (String) -> Unit,
     onNavigateToWallet: () -> Unit,
     onOpenRefer: () -> Unit = {},
@@ -267,9 +272,12 @@ fun SelectModeView(
     ) {
         item {
             HeroPromoCarousel(
+                customBanners = promoBanners,
                 onAction = { action ->
                     when (action) {
                         "matches" -> onSelectMode(ArenaModeCatalog.ALL_KEY)
+                        "live" -> onSelectMode(ArenaModeCatalog.LIVE_KEY)
+                        "payments" -> onNavigateToWallet()
                         "refer" -> onOpenRefer()
                         "support" -> onOpenSupport()
                     }

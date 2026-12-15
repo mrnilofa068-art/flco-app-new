@@ -1222,3 +1222,228 @@ test("Referral linking and 1% match entry commission work securely and lock afte
   await assertSucceeds(joinBatch.commit());
 });
 
+test("Players can update their own registration Free Fire Name & UID until 10 minutes before match start", async () => {
+  const now = Date.now();
+  const past = new Date(now - 5000);
+  const startFarMs = now + 20 * 60 * 1000; // 20 mins ahead -> editable
+  const startSoonMs = now + 5 * 60 * 1000; // 5 mins ahead -> locked (<10m)
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("players").doc(ALICE_UID).set({
+      authUid: ALICE_UID,
+      email: "alice@gmail.com",
+      userId: "0000000001",
+      sequenceNumber: 1,
+      playerName: "AliceFF",
+      ffUid: "111111111",
+      walletBalance: 100,
+      totalWon: 0,
+      matchesPlayed: 1,
+      banned: false,
+      banReason: "",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("tournaments").doc("tour_edit_open").set({
+      title: "Open Edit Squad",
+      roomSerialNumber: 20,
+      mode: "BR Squad",
+      mapName: "Bermuda",
+      entryFee: 40,
+      prizePool: 500,
+      perKillReward: 10,
+      maxSlots: 48,
+      joinedCount: 1,
+      matchTimeText: "Later",
+      matchStartEpochMs: startFarMs,
+      status: "UPCOMING",
+      roomId: "",
+      roomPassword: "",
+      rulesSummary: "Fair play.",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("tournaments").doc("tour_edit_locked").set({
+      title: "Locked Edit Squad",
+      roomSerialNumber: 21,
+      mode: "BR Squad",
+      mapName: "Bermuda",
+      entryFee: 40,
+      prizePool: 500,
+      perKillReward: 10,
+      maxSlots: 48,
+      joinedCount: 1,
+      matchTimeText: "Soon",
+      matchStartEpochMs: startSoonMs,
+      status: "UPCOMING",
+      roomId: "",
+      roomPassword: "",
+      rulesSummary: "Fair play.",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("registrations").doc(`tour_edit_open_${ALICE_UID}`).set({
+      tournamentId: "tour_edit_open",
+      authUid: ALICE_UID,
+      userId: "0000000001",
+      inGameName: "OldLeader",
+      ffUid: "111111111",
+      teamSize: 4,
+      teammateNames: "Old2, Old3, Old4",
+      teammateUids: "222222222, 333333333, 444444444",
+      slotNumber: 1,
+      entryFeePaid: 40,
+      killsAwarded: 0,
+      prizeWon: 0,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("registrations").doc(`tour_edit_locked_${ALICE_UID}`).set({
+      tournamentId: "tour_edit_locked",
+      authUid: ALICE_UID,
+      userId: "0000000001",
+      inGameName: "LockedLeader",
+      ffUid: "111111111",
+      teamSize: 4,
+      teammateNames: "Lock2, Lock3, Lock4",
+      teammateUids: "222222222, 333333333, 444444444",
+      slotNumber: 1,
+      entryFeePaid: 40,
+      killsAwarded: 0,
+      prizeWon: 0,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const nowPast = new Date(Date.now() - 500);
+
+  // Owner updating Free Fire names & UIDs >10m before start succeeds
+  await assertSucceeds(
+    aliceDb.collection("registrations").doc(`tour_edit_open_${ALICE_UID}`).update({
+      inGameName: "NewLeader",
+      ffUid: "999999991",
+      teammateNames: "NewMate2, NewMate3, NewMate4",
+      teammateUids: "999999992, 999999993, 999999994",
+      updatedAt: nowPast,
+    })
+  );
+
+  // Tampering with slotNumber or prizeWon fails
+  await assertFails(
+    aliceDb.collection("registrations").doc(`tour_edit_open_${ALICE_UID}`).update({
+      slotNumber: 2,
+      updatedAt: nowPast,
+    })
+  );
+
+  // Another user cannot edit Alice's registration
+  await assertFails(
+    bobDb.collection("registrations").doc(`tour_edit_open_${ALICE_UID}`).update({
+      inGameName: "Hijacked",
+      updatedAt: nowPast,
+    })
+  );
+
+  // Within 10 minutes of match start -> rejected
+  await assertFails(
+    aliceDb.collection("registrations").doc(`tour_edit_locked_${ALICE_UID}`).update({
+      inGameName: "LateLeader",
+      ffUid: "888888881",
+      teammateNames: "Late2, Late3, Late4",
+      teammateUids: "888888882, 888888883, 888888884",
+      updatedAt: nowPast,
+    })
+  );
+});
+
+test("Only admin can launch, toggle, and delete promo_banners; signed-in players can read with limit <= 30", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const nowPast = new Date(Date.now() - 500);
+
+  // Admin can create a custom ad banner with gallery Base64 image
+  await assertSucceeds(
+    adminDb.collection("promo_banners").doc("ad_banner_1").set({
+      placement: "WELCOME",
+      title: "Weekend Mega Cup",
+      subtitle: "Win ৳5,000 Prize Pool",
+      ctaLabel: "Join Now",
+      targetAction: "matches",
+      actionUrl: "",
+      imageUrl: "",
+      imageBase64: "/9j/4AAQSkZJRgABAQAAAQABAAD",
+      active: true,
+      sortOrder: 1,
+      createdAt: nowPast,
+      updatedAt: nowPast,
+    })
+  );
+
+  // Empty image (neither imageBase64 nor imageUrl) fails even for admin
+  await assertFails(
+    adminDb.collection("promo_banners").doc("ad_banner_empty").set({
+      placement: "HOME",
+      title: "Empty Ad",
+      subtitle: "",
+      ctaLabel: "",
+      targetAction: "none",
+      actionUrl: "",
+      imageUrl: "",
+      imageBase64: "",
+      active: true,
+      sortOrder: 2,
+      createdAt: nowPast,
+      updatedAt: nowPast,
+    })
+  );
+
+  // Signed-in players can list promo_banners with limit(30) and get single banner
+  await assertSucceeds(aliceDb.collection("promo_banners").limit(30).get());
+  await assertSucceeds(aliceDb.collection("promo_banners").doc("ad_banner_1").get());
+
+  // Unauthenticated reads fail
+  await assertFails(unauthDb.collection("promo_banners").limit(30).get());
+
+  // Non-admin player cannot create, update, or delete promo_banners
+  await assertFails(
+    aliceDb.collection("promo_banners").doc("ad_hijack").set({
+      placement: "BOTH",
+      title: "Player Ad",
+      subtitle: "",
+      ctaLabel: "",
+      targetAction: "matches",
+      actionUrl: "",
+      imageUrl: "https://example.com/ad.png",
+      imageBase64: "",
+      active: true,
+      sortOrder: 1,
+      createdAt: nowPast,
+      updatedAt: nowPast,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("promo_banners").doc("ad_banner_1").update({
+      active: false,
+      updatedAt: nowPast,
+    })
+  );
+  await assertFails(aliceDb.collection("promo_banners").doc("ad_banner_1").delete());
+
+  // Admin can toggle active status and delete
+  await assertSucceeds(
+    adminDb.collection("promo_banners").doc("ad_banner_1").update({
+      active: false,
+      updatedAt: nowPast,
+    })
+  );
+  await assertSucceeds(adminDb.collection("promo_banners").doc("ad_banner_1").delete());
+});
+

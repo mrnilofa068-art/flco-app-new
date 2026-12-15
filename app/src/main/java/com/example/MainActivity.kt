@@ -33,15 +33,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,9 +45,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -61,8 +52,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -99,6 +88,7 @@ import com.example.data.local.AppSettings
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.UserEntity
@@ -121,15 +111,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AllStatementsScreen
+import com.example.ui.screens.ArenaModeCatalog
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.FalcoBottomNavBar
+import com.example.ui.screens.FalcoEsportsTopBar
+import com.example.ui.screens.FalcoHomeDashboard
+import com.example.ui.screens.FalcoMediaHubScreen
+import com.example.ui.screens.FalcoSupportScreen
 import com.example.ui.screens.GameJoinedSuccessDialog
 import com.example.ui.screens.GuideTutorialDialog
 import com.example.ui.screens.HiddenConsoleDialog
+import com.example.ui.screens.JoinTournamentDialog
 import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.MatchDetailsDialog
 import com.example.ui.screens.MyMatchesScreen
 import com.example.ui.screens.NotificationsInboxDialog
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.QuickSettingsDialog
 import com.example.ui.screens.ReferAndEarnScreen
+import com.example.ui.screens.RoomCredentialsDialog
 import com.example.ui.screens.SupportCenterDialog
 import com.example.ui.screens.TermsConditionsDialog
 import com.example.ui.screens.TournamentsLobbyScreen
@@ -328,6 +328,12 @@ fun FlcoTournamentApp() {
                     openHiddenConsoleOnAuth = true
                     showAuthScreenInsteadOfShell = true
                 },
+                onExitAdminToPlayer = {
+                    activePortal = "player"
+                    openHiddenConsoleOnAuth = false
+                    pendingAdminPassword = null
+                    showAuthScreenInsteadOfShell = false
+                },
                 onSignOut = {
                     activePortal = "player"
                     openHiddenConsoleOnAuth = false
@@ -396,6 +402,7 @@ private fun AuthenticatedFlcoApp(
     onConsumePendingAdminPassword: () -> Unit,
     onEnterHiddenConsole: () -> Unit,
     onReturnToAdminLoginError: (String) -> Unit,
+    onExitAdminToPlayer: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -424,6 +431,7 @@ private fun AuthenticatedFlcoApp(
     val userTransactions by viewModel.userTransactions.collectAsStateWithLifecycle()
     val paymentNumbers by viewModel.paymentNumbers.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val promoBanners by viewModel.promoBanners.collectAsStateWithLifecycle()
     val leaderboardEntries by viewModel.leaderboardEntries.collectAsStateWithLifecycle()
     val roomRosterRegistrations by viewModel.roomRosterRegistrations.collectAsStateWithLifecycle()
     val selectedDashboardTournamentId by viewModel.selectedDashboardTournamentId.collectAsStateWithLifecycle()
@@ -616,6 +624,7 @@ private fun AuthenticatedFlcoApp(
                     paymentTokens = allPaymentTokens,
                     adminConfig = adminConfig,
                     appSettings = appSettings,
+                    promoBanners = promoBanners,
                     onCreateTournament = viewModel::createTournament,
                     onUpdateRoomAndStatus = viewModel::updateTournamentRoomAndStatus,
                     onDeleteTournament = viewModel::deleteTournament,
@@ -624,12 +633,19 @@ private fun AuthenticatedFlcoApp(
                     onRejectTransaction = viewModel::rejectTransaction,
                     onSavePaymentNumbers = viewModel::savePaymentNumbers,
                     onSaveAppSettings = viewModel::saveAppSettings,
+                    onSavePromoBanner = viewModel::savePromoBanner,
+                    onTogglePromoBannerActive = viewModel::togglePromoBannerActive,
+                    onDeletePromoBanner = viewModel::deletePromoBanner,
                     onAddPaymentToken = viewModel::adminAddPaymentToken,
                     onDeletePaymentToken = viewModel::deletePaymentToken,
                     onAdjustUserWallet = viewModel::adminAdjustUserWallet,
                     onSetPlayerBanStatus = viewModel::setPlayerBanStatus,
                     onBanByUserIdInput = viewModel::banOrUnbanByUserIdInput,
                     onUpdateAdminCredentials = viewModel::updateAdminCredentials,
+                    onExitToPlayerPanel = {
+                        viewModel.lockAdmin()
+                        onExitAdminToPlayer()
+                    },
                     onSignOut = {
                         viewModel.lockAdmin()
                         onSignOut()
@@ -711,6 +727,7 @@ private fun AuthenticatedFlcoApp(
                     userTransactions = userTransactions,
                     paymentNumbers = paymentNumbers,
                     appSettings = appSettings,
+                    promoBanners = promoBanners,
                     leaderboardEntries = leaderboardEntries,
                     onConfigureNotifications = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -735,6 +752,7 @@ private fun AuthenticatedFlcoApp(
                     },
                     onSelectDashboardTournament = viewModel::selectDashboardTournament,
                     onJoinTournament = viewModel::joinTournament,
+                    onUpdateRoster = viewModel::updateRegistrationRoster,
                     onRefreshRoomClick = viewModel::refreshTournamentRoom,
                     onRequestDeposit = viewModel::requestDeposit,
                     onRequestWithdraw = viewModel::requestWithdraw,
@@ -992,10 +1010,12 @@ private fun UserMainShell(
     userTransactions: List<WalletTransactionEntity>,
     paymentNumbers: PaymentNumbers,
     appSettings: AppSettings,
+    promoBanners: List<PromoBannerEntity>,
     leaderboardEntries: List<LeaderboardEntryEntity>,
     onConfigureNotifications: () -> Unit,
     onSelectDashboardTournament: (String?) -> Unit,
     onJoinTournament: (String, String, String, Int, List<String>, List<String>) -> Unit,
+    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit,
     onRefreshRoomClick: (String) -> Unit,
     onRequestDeposit: (String, String, String, String) -> Unit,
     onRequestWithdraw: (String, String, String) -> Unit,
@@ -1008,12 +1028,18 @@ private fun UserMainShell(
     onLogout: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) } // "refer", "leaderboard", "statements"
+    var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) } // "wallet", "my_matches", "refer", "leaderboard", "statements"
+    var scheduleInitialMode by rememberSaveable { mutableStateOf<String?>(null) }
+    var scheduleNavToken by rememberSaveable { mutableIntStateOf(0) }
     var showWelcomePromo by rememberSaveable { mutableStateOf(true) }
     var showNotificationsInbox by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var activeGuideIsGift by remember { mutableStateOf<Boolean?>(null) }
+    var featuredDetailsTarget by remember { mutableStateOf<TournamentEntity?>(null) }
+    var featuredJoinTarget by remember { mutableStateOf<TournamentEntity?>(null) }
+    var featuredRoomTarget by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
 
     val joinedTournamentIds = remember(userRegistrations) {
         userRegistrations.map { it.tournamentId }.toSet()
@@ -1026,6 +1052,13 @@ private fun UserMainShell(
         liveRooms + pendingTx
     }
 
+    fun openScheduleWithMode(modeKey: String?) {
+        activeSubScreen = null
+        scheduleInitialMode = modeKey
+        scheduleNavToken += 1
+        selectedTab = 1
+    }
+
     BackHandler(enabled = activeSubScreen != null || selectedTab != 0) {
         if (activeSubScreen != null) {
             activeSubScreen = null
@@ -1036,156 +1069,29 @@ private fun UserMainShell(
 
     Scaffold(
         containerColor = ObsidianBg,
-        contentWindowInsets = WindowInsets.statusBars,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SlateSurface),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_falco_app_logo),
-                            contentDescription = "FLCO Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "FLCO",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            color = EmberOrangeContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "#${user.userId.takeLast(4)}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyberGold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    Surface(
-                        color = SlateSurfaceElevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                activeSubScreen = null
-                                selectedTab = 2
-                            }
-                            .testTag("topbar_wallet_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AccountBalanceWallet,
-                                contentDescription = "Open Wallet",
-                                tint = NeonEmerald,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "৳${formatAmount(user.walletBalance)}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonEmerald
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { showNotificationsInbox = true },
-                        modifier = Modifier.testTag("topbar_notifications_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (alertCount > 0) {
-                                    Badge(containerColor = CrimsonAlert, contentColor = TextPrimary) {
-                                        Text("$alertCount")
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = "Notifications & Room Alerts",
-                                tint = CyberGold
-                            )
-                        }
-                    }
-                }
+            FalcoEsportsTopBar(
+                user = user,
+                alertCount = alertCount,
+                onWalletClick = { activeSubScreen = "wallet" },
+                onNotificationsClick = { showNotificationsInbox = true },
+                onSettingsClick = { showSettingsDialog = true }
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = SlateSurface,
-                windowInsets = WindowInsets.navigationBars
-            ) {
-                val navColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = EmberOrangeBright,
-                    selectedTextColor = EmberOrangeBright,
-                    indicatorColor = EmberOrangeContainer,
-                    unselectedIconColor = TextSecondary,
-                    unselectedTextColor = TextSecondary
-                )
-                NavigationBarItem(
-                    selected = activeSubScreen == null && selectedTab == 0,
-                    onClick = {
-                        activeSubScreen = null
-                        selectedTab = 0
-                    },
-                    icon = { Icon(Icons.Default.EmojiEvents, contentDescription = "Arena") },
-                    label = { Text("Arena") },
-                    colors = navColors,
-                    modifier = Modifier.testTag("nav_arena")
-                )
-                NavigationBarItem(
-                    selected = activeSubScreen == null && selectedTab == 1,
-                    onClick = {
-                        activeSubScreen = null
-                        selectedTab = 1
-                    },
-                    icon = { Icon(Icons.Default.SportsEsports, contentDescription = "Matches") },
-                    label = { Text("Matches") },
-                    colors = navColors,
-                    modifier = Modifier.testTag("nav_matches")
-                )
-                NavigationBarItem(
-                    selected = activeSubScreen == null && selectedTab == 2,
-                    onClick = {
-                        activeSubScreen = null
-                        selectedTab = 2
-                    },
-                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Wallet") },
-                    label = { Text("Wallet") },
-                    colors = navColors,
-                    modifier = Modifier.testTag("nav_wallet")
-                )
-                NavigationBarItem(
-                    selected = activeSubScreen == null && selectedTab == 3,
-                    onClick = {
-                        activeSubScreen = null
-                        selectedTab = 3
-                    },
-                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                    label = { Text("Profile") },
-                    colors = navColors,
-                    modifier = Modifier.testTag("nav_profile")
-                )
-            }
+            FalcoBottomNavBar(
+                selectedTab = selectedTab,
+                hasActiveSubScreen = activeSubScreen != null,
+                onSelectTab = { tabIndex ->
+                    activeSubScreen = null
+                    if (tabIndex == 1) {
+                        scheduleInitialMode = null
+                        scheduleNavToken += 1
+                    }
+                    selectedTab = tabIndex
+                }
+            )
         }
     ) { innerPadding ->
         Box(
@@ -1194,6 +1100,81 @@ private fun UserMainShell(
                 .padding(innerPadding)
         ) {
             when (activeSubScreen) {
+                "wallet" -> Column(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+                    Surface(color = SlateSurface, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { activeSubScreen = null },
+                                modifier = Modifier.testTag("wallet_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = TextPrimary
+                                )
+                            }
+                            Column {
+                                Text("Payments & Wallet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                                Text("Deposit, Withdraw & Friend Gift", style = MaterialTheme.typography.labelSmall, color = CyberGold)
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        WalletScreen(
+                            user = user,
+                            transactions = userTransactions,
+                            paymentNumbers = paymentNumbers,
+                            isBusy = isBusy,
+                            onRequestDeposit = onRequestDeposit,
+                            onRequestWithdraw = onRequestWithdraw,
+                            onLookupRecipient = onLookupRecipient,
+                            onSendGift = onSendGift,
+                            onOpenGuide = { isGift -> activeGuideIsGift = isGift },
+                            onOpenAllStatements = { activeSubScreen = "statements" }
+                        )
+                    }
+                }
+                "my_matches" -> Column(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+                    Surface(color = SlateSurface, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { activeSubScreen = null },
+                                modifier = Modifier.testTag("teams_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = TextPrimary
+                                )
+                            }
+                            Column {
+                                Text("Joined Teams & Rooms", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                                Text("Room IDs, Slots & Squad Rosters", style = MaterialTheme.typography.labelSmall, color = CyberGold)
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        MyMatchesScreen(
+                            currentUser = user,
+                            tournaments = tournaments,
+                            userRegistrations = userRegistrations,
+                            roomRosterRegistrations = roomRosterRegistrations,
+                            selectedDashboardTournamentId = selectedDashboardTournamentId,
+                            onSelectDashboardTournament = onSelectDashboardTournament,
+                            onUpdateRoster = onUpdateRoster
+                        )
+                    }
+                }
                 "refer" -> ReferAndEarnScreen(
                     user = user,
                     isBusy = isBusy,
@@ -1210,73 +1191,176 @@ private fun UserMainShell(
                     onBack = { activeSubScreen = null }
                 )
                 else -> when (selectedTab) {
-                    0 -> TournamentsLobbyScreen(
+                    0 -> FalcoHomeDashboard(
+                        user = user,
+                        tournaments = tournaments,
+                        userRegistrations = userRegistrations,
+                        promoBanners = promoBanners,
+                        onOpenTournaments = { openScheduleWithMode(ArenaModeCatalog.ALL_KEY) },
+                        onOpenLiveMatches = {
+                            val hasLive = tournaments.any { it.status == TournamentStatus.LIVE }
+                            openScheduleWithMode(
+                                if (hasLive) ArenaModeCatalog.LIVE_KEY else ArenaModeCatalog.ALL_KEY
+                            )
+                        },
+                        onOpenMode = { modeKey -> openScheduleWithMode(modeKey) },
+                        onOpenTeams = { activeSubScreen = "my_matches" },
+                        onOpenPayments = { activeSubScreen = "wallet" },
+                        onOpenRules = { showTermsDialog = true },
+                        onOpenRankings = { activeSubScreen = "leaderboard" },
+                        onOpenRefer = { activeSubScreen = "refer" },
+                        onOpenFeaturedMatch = { tournament ->
+                            onSelectDashboardTournament(tournament.id)
+                            featuredDetailsTarget = tournament
+                        }
+                    )
+                    1 -> TournamentsLobbyScreen(
                         user = user,
                         tournaments = tournaments,
                         userRegistrations = userRegistrations,
                         roomRosterRegistrations = roomRosterRegistrations,
+                        promoBanners = promoBanners,
                         onSelectDashboardTournament = onSelectDashboardTournament,
                         onJoinTournament = onJoinTournament,
-                        onNavigateToWallet = { selectedTab = 2 },
+                        onUpdateRoster = onUpdateRoster,
+                        onNavigateToWallet = { activeSubScreen = "wallet" },
                         onRefreshRoomClick = onRefreshRoomClick,
                         onOpenRefer = { activeSubScreen = "refer" },
                         onOpenLeaderboard = { activeSubScreen = "leaderboard" },
                         onOpenSupport = { showSupportDialog = true },
                         onOpenGuide = { isGift -> activeGuideIsGift = isGift },
-                        onOpenTerms = { showTermsDialog = true }
+                        onOpenTerms = { showTermsDialog = true },
+                        initialModeKey = scheduleInitialMode,
+                        navigationToken = scheduleNavToken
                     )
-                    1 -> MyMatchesScreen(
-                        currentUser = user,
+                    2 -> FalcoMediaHubScreen(
+                        user = user,
                         tournaments = tournaments,
                         userRegistrations = userRegistrations,
-                        roomRosterRegistrations = roomRosterRegistrations,
-                        selectedDashboardTournamentId = selectedDashboardTournamentId,
-                        onSelectDashboardTournament = onSelectDashboardTournament
-                    )
-                    2 -> WalletScreen(
-                        user = user,
-                        transactions = userTransactions,
-                        paymentNumbers = paymentNumbers,
-                        isBusy = isBusy,
-                        onRequestDeposit = onRequestDeposit,
-                        onRequestWithdraw = onRequestWithdraw,
-                        onLookupRecipient = onLookupRecipient,
-                        onSendGift = onSendGift,
                         onOpenGuide = { isGift -> activeGuideIsGift = isGift },
-                        onOpenAllStatements = { activeSubScreen = "statements" }
+                        onOpenLeaderboard = { activeSubScreen = "leaderboard" },
+                        onOpenRefer = { activeSubScreen = "refer" },
+                        onOpenMyMatches = { activeSubScreen = "my_matches" },
+                        onOpenMatchDetails = { tournament ->
+                            onSelectDashboardTournament(tournament.id)
+                            featuredDetailsTarget = tournament
+                        }
                     )
-                    else -> ProfileScreen(
+                    3 -> ProfileScreen(
                         user = user,
                         notificationsEnabled = notificationsEnabled,
                         canOpenHiddenConsole = canOpenHiddenConsole,
                         onConfigureNotifications = onConfigureNotifications,
                         onUpdateProfile = onUpdateProfile,
                         onDownloadRecoveryCard = onDownloadRecoveryCard,
-                        onNavigateToWallet = { selectedTab = 2 },
+                        onNavigateToWallet = { activeSubScreen = "wallet" },
                         onOpenAllStatements = { activeSubScreen = "statements" },
                         onOpenReferAndEarn = { activeSubScreen = "refer" },
                         onOpenLeaderboard = { activeSubScreen = "leaderboard" },
-                        onOpenSupport = { showSupportDialog = true },
+                        onOpenSupport = { selectedTab = 4 },
                         onOpenTerms = { showTermsDialog = true },
                         onOpenHiddenConsole = onOpenHiddenConsole,
                         onLogout = onLogout
+                    )
+                    else -> FalcoSupportScreen(
+                        appSettings = appSettings,
+                        onOpenGuide = { isGift -> activeGuideIsGift = isGift },
+                        onOpenTerms = { showTermsDialog = true }
                     )
                 }
             }
         }
     }
 
+    featuredDetailsTarget?.let { tournament ->
+        LaunchedEffect(tournament.id) {
+            onSelectDashboardTournament(tournament.id)
+        }
+        MatchDetailsDialog(
+            tournament = tournament,
+            userRegistration = userRegistrations.firstOrNull { it.tournamentId == tournament.id },
+            registrations = roomRosterRegistrations.filter { it.tournamentId == tournament.id },
+            currentUserAuthUid = user.authUid,
+            onDismiss = {
+                featuredDetailsTarget = null
+                onSelectDashboardTournament(null)
+            },
+            onJoinClick = { featuredJoinTarget = tournament },
+            onViewRoomClick = { reg -> featuredRoomTarget = tournament to reg },
+            onRefreshParticipants = {
+                onSelectDashboardTournament(tournament.id)
+                onRefreshRoomClick(tournament.id)
+            },
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
+            }
+        )
+    }
+
+    featuredJoinTarget?.let { tournament ->
+        JoinTournamentDialog(
+            tournament = tournament,
+            user = user,
+            onDismiss = { featuredJoinTarget = null },
+            onConfirmJoin = { ign, ffUid, teamSize, teammateUids, teammateNames ->
+                onJoinTournament(tournament.id, ign, ffUid, teamSize, teammateUids, teammateNames)
+                featuredJoinTarget = null
+                featuredDetailsTarget = null
+            },
+            onGoToWallet = {
+                featuredJoinTarget = null
+                featuredDetailsTarget = null
+                activeSubScreen = "wallet"
+            }
+        )
+    }
+
+    featuredRoomTarget?.let { (tournament, registration) ->
+        RoomCredentialsDialog(
+            tournament = tournament,
+            registration = registration,
+            onDismiss = { featuredRoomTarget = null }
+        )
+    }
+
+    if (showSettingsDialog) {
+        QuickSettingsDialog(
+            user = user,
+            notificationsEnabled = notificationsEnabled,
+            onConfigureNotifications = onConfigureNotifications,
+            onOpenWallet = { activeSubScreen = "wallet" },
+            onOpenProfile = {
+                activeSubScreen = null
+                selectedTab = 3
+            },
+            onOpenRules = { showTermsDialog = true },
+            onOpenSupport = {
+                activeSubScreen = null
+                selectedTab = 4
+            },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
     if (showWelcomePromo) {
         WelcomePromoDialog(
+            customBanners = promoBanners,
             onDismiss = { showWelcomePromo = false },
             onAction = { action ->
                 when (action) {
-                    "matches" -> {
-                        activeSubScreen = null
-                        selectedTab = 0
+                    "matches" -> openScheduleWithMode(ArenaModeCatalog.ALL_KEY)
+                    "live" -> {
+                        val hasLive = tournaments.any { it.status == TournamentStatus.LIVE }
+                        openScheduleWithMode(
+                            if (hasLive) ArenaModeCatalog.LIVE_KEY else ArenaModeCatalog.ALL_KEY
+                        )
                     }
+                    "payments" -> activeSubScreen = "wallet"
                     "refer" -> activeSubScreen = "refer"
-                    "support" -> showSupportDialog = true
+                    "support" -> {
+                        activeSubScreen = null
+                        selectedTab = 4
+                    }
                 }
             }
         )

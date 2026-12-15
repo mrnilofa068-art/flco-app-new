@@ -18,4 +18,6 @@
     <string name="sound_effects_off">Click &amp; Victory Sound Off</string>
     <string name="sound_effects_desc_on">Tactile tap and room-join audio cues are active.</string>
     <string name="sound_effects_desc_off">Turn on for crisp click &amp; win sounds.</string>
+    <string name="falco_brand_motto">Play • Watch • Win</string>
+    <string name="settings_dialog_title">Quick Settings</string>
 </resources>

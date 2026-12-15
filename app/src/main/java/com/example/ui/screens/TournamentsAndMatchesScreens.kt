@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
@@ -115,22 +117,33 @@ fun TournamentsLobbyScreen(
     tournaments: List<TournamentEntity>,
     userRegistrations: List<RegistrationEntity>,
     roomRosterRegistrations: List<RegistrationEntity>,
+    promoBanners: List<PromoBannerEntity> = emptyList(),
     onSelectDashboardTournament: (String?) -> Unit,
     onJoinTournament: (String, String, String, Int, List<String>, List<String>) -> Unit,
+    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> },
     onNavigateToWallet: () -> Unit,
     onRefreshRoomClick: (String) -> Unit = {},
     onOpenRefer: () -> Unit = {},
     onOpenLeaderboard: () -> Unit = {},
     onOpenSupport: () -> Unit = {},
     onOpenGuide: (Boolean) -> Unit = {},
-    onOpenTerms: () -> Unit = {}
+    onOpenTerms: () -> Unit = {},
+    initialModeKey: String? = null,
+    navigationToken: Int = 0
 ) {
-    var selectedModeKey by remember { mutableStateOf<String?>(null) }
+    var selectedModeKey by remember { mutableStateOf(initialModeKey) }
     var selectedMatchTab by remember { mutableIntStateOf(0) }
     var joinTarget by remember { mutableStateOf<TournamentEntity?>(null) }
     var roomTarget by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
     var detailsTarget by remember { mutableStateOf<TournamentEntity?>(null) }
     var rosterTarget by remember { mutableStateOf<TournamentEntity?>(null) }
+
+    LaunchedEffect(navigationToken, initialModeKey) {
+        if (navigationToken > 0) {
+            selectedMatchTab = 0
+            selectedModeKey = initialModeKey
+        }
+    }
 
     BackHandler(enabled = selectedModeKey != null) {
         selectedModeKey = null
@@ -141,6 +154,7 @@ fun TournamentsLobbyScreen(
         SelectModeView(
             user = user,
             tournaments = tournaments,
+            promoBanners = promoBanners,
             onSelectMode = { modeKey ->
                 selectedMatchTab = 0
                 selectedModeKey = modeKey
@@ -221,6 +235,9 @@ fun TournamentsLobbyScreen(
             onRefreshParticipants = {
                 onSelectDashboardTournament(tournament.id)
                 onRefreshRoomClick(tournament.id)
+            },
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
             }
         )
     }
@@ -233,6 +250,9 @@ fun TournamentsLobbyScreen(
             onDismiss = {
                 rosterTarget = null
                 onSelectDashboardTournament(null)
+            },
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
             }
         )
     }
@@ -288,7 +308,7 @@ fun StatusBadge(status: String) {
 }
 
 @Composable
-private fun JoinTournamentDialog(
+fun JoinTournamentDialog(
     tournament: TournamentEntity,
     user: UserEntity,
     onDismiss: () -> Unit,
@@ -698,11 +718,268 @@ fun RoomCredentialsDialog(
 }
 
 @Composable
+fun EditRegistrationRosterDialog(
+    tournament: TournamentEntity,
+    registration: RegistrationEntity,
+    onDismiss: () -> Unit,
+    onSaveRoster: (String, String, List<String>, List<String>) -> Unit
+) {
+    val initialRoster = remember(
+        registration.id,
+        registration.inGameName,
+        registration.ffUid,
+        registration.teammateNames,
+        registration.teammateUids
+    ) { registration.rosterMembers() }
+    val requiredTeamSize = remember(registration.teamSize, initialRoster.size) {
+        maxOf(registration.teamSize, initialRoster.size).coerceIn(1, 4)
+    }
+
+    var name1 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(0)?.name.orEmpty().ifBlank { registration.inGameName })
+    }
+    var uid1 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(0)?.ffUid.orEmpty().ifBlank { registration.ffUid })
+    }
+    var name2 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(1)?.name.orEmpty())
+    }
+    var uid2 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(1)?.ffUid.orEmpty())
+    }
+    var name3 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(2)?.name.orEmpty())
+    }
+    var uid3 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(2)?.ffUid.orEmpty())
+    }
+    var name4 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(3)?.name.orEmpty())
+    }
+    var uid4 by remember(registration.id) {
+        mutableStateOf(initialRoster.getOrNull(3)?.ffUid.orEmpty())
+    }
+    var submitAttempted by remember(registration.id) { mutableStateOf(false) }
+    var dialogError by remember(registration.id) { mutableStateOf<String?>(null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(tournament.id) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val canEdit = FlcoRepository.canEditRegistrationRoster(tournament, nowMs)
+    val targetStartMs = remember(tournament.id, tournament.matchStartEpochMs, tournament.matchTimeText, tournament.createdAt) {
+        FlcoRepository.resolveMatchStartEpochMs(
+            matchStartEpochMs = tournament.matchStartEpochMs,
+            matchTimeText = tournament.matchTimeText,
+            anchorEpochMs = tournament.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        )
+    }
+    val editRemainingMs = if (targetStartMs > 0L) {
+        (targetStartMs - nowMs - FlcoRepository.ROSTER_EDIT_CUTOFF_MS).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+
+    val selectedTeammateNames = when (requiredTeamSize) {
+        2 -> listOf(name2)
+        4 -> listOf(name2, name3, name4)
+        else -> emptyList()
+    }
+    val selectedTeammateUids = when (requiredTeamSize) {
+        2 -> listOf(uid2)
+        4 -> listOf(uid2, uid3, uid4)
+        else -> emptyList()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.observeTapSound(),
+        containerColor = SlateSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = {
+            Column {
+                Text(
+                    text = "Free Fire নাম ও UID পরিবর্তন",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = CyberGold
+                )
+                Text(
+                    text = "${tournament.title} • Slot #${registration.slotNumber}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = if (canEdit) CyberGoldContainer else CrimsonContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (canEdit) CyberGold.copy(alpha = 0.65f) else CrimsonAlert.copy(alpha = 0.75f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (canEdit) Icons.Default.Schedule else Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (canEdit) CyberGold else CrimsonAlert,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        val bannerText = if (canEdit) {
+                            if (targetStartMs > 0L && editRemainingMs > 0L) {
+                                val parts = FlcoRepository.formatCountdownParts(editRemainingMs)
+                                "ম্যাচ শুরু হওয়ার ১০ মিনিট আগ পর্যন্ত এডিট করতে পারবেন (বাকি: ${parts.firstValue} ${parts.secondValue} ${parts.thirdValue})"
+                            } else {
+                                "ম্যাচ শুরু হওয়ার ১০ মিনিট আগ পর্যন্ত Free Fire UID ও নাম পরিবর্তন করা যাবে।"
+                            }
+                        } else {
+                            "ম্যাচ শুরু হওয়ার ১০ মিনিটের কম বাকি আছে বা ম্যাচ শুরু হয়েছে — এখন আর পরিবর্তন করা যাবে না।"
+                        }
+                        Text(
+                            text = bannerText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (canEdit) CyberGold else CrimsonAlert
+                        )
+                    }
+                }
+
+                JoinPlayerInputSection(
+                    playerNumber = 1,
+                    subtitle = if (requiredTeamSize == 1) "Solo Player (Required)" else "Squad Leader / You (Required)",
+                    nameValue = name1,
+                    onNameChange = { name1 = it.replace(",", " ").take(40); dialogError = null },
+                    uidValue = uid1,
+                    onUidChange = { uid1 = sanitizeDigitsInput(it, 15); dialogError = null },
+                    showValidationErrors = submitAttempted,
+                    nameTag = "edit_roster_name1_input",
+                    uidTag = "edit_roster_uid1_input"
+                )
+
+                if (requiredTeamSize >= 2) {
+                    JoinPlayerInputSection(
+                        playerNumber = 2,
+                        subtitle = if (requiredTeamSize == 2) "Duo Partner (Required)" else "Squad Member 2 (Required)",
+                        nameValue = name2,
+                        onNameChange = { name2 = it.replace(",", " ").take(40); dialogError = null },
+                        uidValue = uid2,
+                        onUidChange = { uid2 = sanitizeDigitsInput(it, 15); dialogError = null },
+                        showValidationErrors = submitAttempted,
+                        nameTag = "edit_roster_name2_input",
+                        uidTag = "edit_roster_uid2_input"
+                    )
+                }
+
+                if (requiredTeamSize == 4) {
+                    JoinPlayerInputSection(
+                        playerNumber = 3,
+                        subtitle = "Squad Member 3 (Required)",
+                        nameValue = name3,
+                        onNameChange = { name3 = it.replace(",", " ").take(40); dialogError = null },
+                        uidValue = uid3,
+                        onUidChange = { uid3 = sanitizeDigitsInput(it, 15); dialogError = null },
+                        showValidationErrors = submitAttempted,
+                        nameTag = "edit_roster_name3_input",
+                        uidTag = "edit_roster_uid3_input"
+                    )
+                    JoinPlayerInputSection(
+                        playerNumber = 4,
+                        subtitle = "Squad Member 4 (Required)",
+                        nameValue = name4,
+                        onNameChange = { name4 = it.replace(",", " ").take(40); dialogError = null },
+                        uidValue = uid4,
+                        onUidChange = { uid4 = sanitizeDigitsInput(it, 15); dialogError = null },
+                        showValidationErrors = submitAttempted,
+                        nameTag = "edit_roster_name4_input",
+                        uidTag = "edit_roster_uid4_input"
+                    )
+                }
+
+                dialogError?.let { err ->
+                    Surface(
+                        color = CrimsonContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CrimsonAlert,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = canEdit,
+                onClick = {
+                    submitAttempted = true
+                    if (!FlcoRepository.canEditRegistrationRoster(tournament, System.currentTimeMillis())) {
+                        dialogError = "ম্যাচ শুরু হওয়ার ১০ মিনিট আগে পরিবর্তনের সময় শেষ হয়ে গেছে।"
+                        return@Button
+                    }
+                    val cleanName1 = name1.replace(",", " ").trim()
+                    val cleanUid1 = uid1.replace(",", "").trim()
+                    val cleanMateNames = selectedTeammateNames.map { it.replace(",", " ").trim() }
+                    val cleanMateUids = selectedTeammateUids.map { it.replace(",", "").trim() }
+                    val allUids = listOf(cleanUid1) + cleanMateUids
+                    when {
+                        !FlcoRepository.isValidFreeFireName(cleanName1) ->
+                            dialogError = "অবশ্যই Player 1 এর Free Fire Game ID Name (কমপক্ষে ২ অক্ষর) দিন।"
+                        !FlcoRepository.isValidFreeFireUid(cleanUid1) ->
+                            dialogError = "অবশ্যই Player 1 এর সঠিক Free Fire UID (কমপক্ষে ৫ ডিজিট সংখ্যা) দিন।"
+                        cleanMateNames.any { !FlcoRepository.isValidFreeFireName(it) } ->
+                            dialogError = "$requiredTeamSize জন প্লেয়ারের সবার Free Fire Game ID Name (কমপক্ষে ২ অক্ষর) দিন।"
+                        cleanMateUids.any { !FlcoRepository.isValidFreeFireUid(it) } ->
+                            dialogError = "$requiredTeamSize জন প্লেয়ারের সবার সঠিক Free Fire UID (কমপক্ষে ৫ ডিজিট সংখ্যা) দিন।"
+                        allUids.distinct().size != allUids.size ->
+                            dialogError = "প্রতিটি প্লেয়ারের জন্য আলাদা Free Fire UID দিন।"
+                        else -> onSaveRoster(
+                            cleanName1,
+                            cleanUid1,
+                            cleanMateUids,
+                            cleanMateNames
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
+                modifier = Modifier.testTag("edit_roster_save_button")
+            ) {
+                Text(if (canEdit) "Save Changes" else "Locked (<10m)")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+        }
+    )
+}
+
+@Composable
 fun RoomRosterSquadCard(
     registration: RegistrationEntity,
     isMySquad: Boolean,
     modeLabel: String,
-    fallbackNumber: Int = 1
+    fallbackNumber: Int = 1,
+    canEditRoster: Boolean = false,
+    showEditStatus: Boolean = false,
+    onEditRosterClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val roster = remember(registration) { registration.rosterMembers() }
@@ -724,83 +1001,91 @@ fun RoomRosterSquadCard(
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = if (isMySquad) {
-                                listOf(NeonEmeraldContainer.copy(alpha = 0.45f), SlateSurface)
-                            } else {
-                                listOf(SlateSurfaceElevated, SlateSurface)
-                            }
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 4.dp, height = 22.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(accentColor)
-                    )
-                    Text(
-                        text = "${FlcoRepository.toBengaliDigits(displaySlot)}+$playerName",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isMySquad) {
-                        Surface(
-                            color = NeonEmeraldContainer,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, NeonEmerald)
-                        ) {
-                            Text(
-                                text = "আপনি",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = NeonEmerald,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = if (isMySquad) {
+                                    listOf(NeonEmeraldContainer.copy(alpha = 0.45f), SlateSurface)
+                                } else {
+                                    listOf(SlateSurfaceElevated, SlateSurface)
+                                }
                             )
-                        }
-                    }
-                }
-
-                Surface(
-                    color = SlateSurfaceHighlight,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, CyanTactical.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            if (playerUid != "-") {
-                                copyText(context, "FF UID", playerUid)
-                                Toast.makeText(context, "Copied UID $playerUid", Toast.LENGTH_SHORT).show()
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 4.dp, height = 22.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(accentColor)
+                        )
+                        Text(
+                            text = "${FlcoRepository.toBengaliDigits(displaySlot)}+$playerName",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isMySquad) {
+                            Surface(
+                                color = NeonEmeraldContainer,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, NeonEmerald)
+                            ) {
+                                Text(
+                                    text = "আপনি",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NeonEmerald,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
-                ) {
-                    Text(
-                        text = playerUid,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanTactical,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    }
+
+                    Surface(
+                        color = SlateSurfaceHighlight,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, CyanTactical.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (playerUid != "-") {
+                                    copyText(context, "FF UID", playerUid)
+                                    Toast.makeText(context, "Copied UID $playerUid", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = playerUid,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyanTactical,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                if (isMySquad && showEditStatus) {
+                    SquadCardRosterEditFooter(
+                        canEditRoster = canEditRoster,
+                        onEditRosterClick = onEditRosterClick
                     )
                 }
             }
@@ -943,11 +1228,81 @@ fun RoomRosterSquadCard(
                                 )
                             }
                         }
-                        if (idx < roster.lastIndex) {
+                    if (idx < roster.lastIndex) {
                             HorizontalDivider(color = SlateOutline.copy(alpha = 0.35f))
                         }
                     }
                 }
+
+                if (isMySquad && showEditStatus) {
+                    SquadCardRosterEditFooter(
+                        canEditRoster = canEditRoster,
+                        onEditRosterClick = onEditRosterClick
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SquadCardRosterEditFooter(
+    canEditRoster: Boolean,
+    onEditRosterClick: (() -> Unit)?
+) {
+    HorizontalDivider(color = SlateOutline.copy(alpha = 0.55f))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SlateSurface)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        if (canEditRoster && onEditRosterClick != null) {
+            OutlinedButton(
+                onClick = onEditRosterClick,
+                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.75f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("squad_card_edit_roster_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Edit Free Fire Name and UID",
+                    tint = CyberGold,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "নাম ও FF UID এডিট করুন (১০ মি. আগে পর্যন্ত)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = CyberGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "ম্যাচের ১০ মিনিট আগে নাম ও UID লক করা হয়েছে",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
             }
         }
     }
@@ -958,9 +1313,22 @@ fun RoomRosterDashboardDialog(
     tournament: TournamentEntity,
     registrations: List<RegistrationEntity>,
     currentUserAuthUid: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onUpdateRoster: (String, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> }
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var editRosterTarget by remember(tournament.id) { mutableStateOf<RegistrationEntity?>(null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(tournament.id) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+    val canEditRoster = remember(tournament, nowMs) {
+        FlcoRepository.canEditRegistrationRoster(tournament, nowMs)
+    }
+
     val sorted = remember(registrations, searchQuery) {
         registrations
             .filter { FlcoRepository.registrationMatchesQuery(it, searchQuery) }
@@ -1016,11 +1384,15 @@ fun RoomRosterDashboardDialog(
                     )
                 } else {
                     sorted.forEachIndexed { index, reg ->
+                        val isMySquad = reg.authUid == currentUserAuthUid
                         RoomRosterSquadCard(
                             registration = reg,
-                            isMySquad = reg.authUid == currentUserAuthUid,
+                            isMySquad = isMySquad,
                             modeLabel = tournament.mode,
-                            fallbackNumber = index + 1
+                            fallbackNumber = index + 1,
+                            canEditRoster = isMySquad && canEditRoster,
+                            showEditStatus = isMySquad,
+                            onEditRosterClick = { editRosterTarget = reg }
                         )
                     }
                 }
@@ -1035,6 +1407,18 @@ fun RoomRosterDashboardDialog(
             }
         }
     )
+
+    editRosterTarget?.let { reg ->
+        EditRegistrationRosterDialog(
+            tournament = tournament,
+            registration = reg,
+            onDismiss = { editRosterTarget = null },
+            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(ign, ffUid, mateUids, mateNames)
+                editRosterTarget = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -1044,10 +1428,12 @@ fun MyMatchesScreen(
     userRegistrations: List<RegistrationEntity>,
     roomRosterRegistrations: List<RegistrationEntity>,
     selectedDashboardTournamentId: String?,
-    onSelectDashboardTournament: (String?) -> Unit
+    onSelectDashboardTournament: (String?) -> Unit,
+    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> }
 ) {
     var subTab by remember { mutableIntStateOf(0) } // 0 = My Joined, 1 = Room Dashboard
     var selectedRoom by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
+    var editRosterTarget by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
     var rosterSearch by remember { mutableStateOf("") }
 
     val activeDashboardTournament = remember(tournaments, userRegistrations, selectedDashboardTournamentId) {
@@ -1211,6 +1597,7 @@ fun MyMatchesScreen(
                                     MetricBox("WON", "৳${reg.prizeWon.toInt()}", NeonEmerald, Modifier.weight(1f))
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
+                                val canEditRoster = FlcoRepository.canEditRegistrationRoster(tournament, nowMs)
                                 Surface(
                                     color = SlateSurfaceElevated,
                                     shape = RoundedCornerShape(10.dp),
@@ -1233,6 +1620,52 @@ fun MyMatchesScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextPrimary
                                             )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        if (canEditRoster) {
+                                            OutlinedButton(
+                                                onClick = { editRosterTarget = tournament to reg },
+                                                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.75f)),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("joined_match_edit_roster_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Edit Free Fire Name and UID",
+                                                    tint = CyberGold,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "নাম ও FF UID এডিট করুন (১০ মি. আগে পর্যন্ত)",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CyberGold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        } else {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Lock,
+                                                    contentDescription = null,
+                                                    tint = TextMuted,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "ম্যাচের ১০ মিনিট আগে নাম ও UID লক হয়েছে",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextMuted
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1363,12 +1796,17 @@ fun MyMatchesScreen(
                             )
                         }
                     } else {
+                        val canEditTourRoster = FlcoRepository.canEditRegistrationRoster(tour, nowMs)
                         itemsIndexed(filteredRoster, key = { _, reg -> reg.id }) { index, reg ->
+                            val isMySquad = reg.authUid == currentUser.authUid
                             RoomRosterSquadCard(
                                 registration = reg,
-                                isMySquad = reg.authUid == currentUser.authUid,
+                                isMySquad = isMySquad,
                                 modeLabel = tour.mode,
-                                fallbackNumber = index + 1
+                                fallbackNumber = index + 1,
+                                canEditRoster = isMySquad && canEditTourRoster,
+                                showEditStatus = isMySquad,
+                                onEditRosterClick = { editRosterTarget = tour to reg }
                             )
                         }
                     }
@@ -1379,6 +1817,18 @@ fun MyMatchesScreen(
 
     selectedRoom?.let { (t, r) ->
         RoomCredentialsDialog(tournament = t, registration = r, onDismiss = { selectedRoom = null })
+    }
+
+    editRosterTarget?.let { (t, r) ->
+        EditRegistrationRosterDialog(
+            tournament = t,
+            registration = r,
+            onDismiss = { editRosterTarget = null },
+            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(t.id, ign, ffUid, mateUids, mateNames)
+                editRosterTarget = null
+            }
+        )
     }
 }
 

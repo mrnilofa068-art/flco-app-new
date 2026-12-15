@@ -106,7 +106,8 @@ fun MatchDetailsDialog(
     onJoinClick: () -> Unit = {},
     onViewRoomClick: (RegistrationEntity) -> Unit = {},
     onRefreshParticipants: () -> Unit = {},
-    onViewRoster: () -> Unit = {}
+    onViewRoster: () -> Unit = {},
+    onUpdateRoster: (String, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -114,6 +115,7 @@ fun MatchDetailsDialog(
 
     var showParticipants by remember(tournament.id) { mutableStateOf(false) }
     var searchQuery by remember(tournament.id) { mutableStateOf("") }
+    var editRosterTarget by remember(tournament.id) { mutableStateOf<RegistrationEntity?>(null) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(tournament.id) {
@@ -154,6 +156,9 @@ fun MatchDetailsDialog(
     }
     val remainingMs = if (targetStartMs > 0L) (targetStartMs - nowMs).coerceAtLeast(0L) else 0L
     val isUrgentCountdown = !isCompleted && !isLive && targetStartMs > 0L && remainingMs in 1L..300_000L
+    val canEditRoster = remember(tournament, nowMs) {
+        FlcoRepository.canEditRegistrationRoster(tournament, nowMs)
+    }
 
     val footerBannerBg = when {
         isCompleted -> SlateSurfaceHighlight
@@ -567,16 +572,32 @@ fun MatchDetailsDialog(
                             items = sortedParticipants,
                             key = { _, reg -> reg.id }
                         ) { index, reg ->
+                            val isMySquad = reg.authUid == currentUserAuthUid
                             RoomRosterSquadCard(
                                 registration = reg,
-                                isMySquad = reg.authUid == currentUserAuthUid,
+                                isMySquad = isMySquad,
                                 modeLabel = tournament.mode,
-                                fallbackNumber = index + 1
+                                fallbackNumber = index + 1,
+                                canEditRoster = isMySquad && canEditRoster,
+                                showEditStatus = isMySquad,
+                                onEditRosterClick = { editRosterTarget = reg }
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    editRosterTarget?.let { reg ->
+        EditRegistrationRosterDialog(
+            tournament = tournament,
+            registration = reg,
+            onDismiss = { editRosterTarget = null },
+            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
+                onUpdateRoster(ign, ffUid, mateUids, mateNames)
+                editRosterTarget = null
+            }
+        )
     }
 }

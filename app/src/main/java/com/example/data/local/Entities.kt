@@ -258,6 +258,30 @@ object TransactionType {
     const val REFERRAL_BONUS = "REFERRAL_BONUS"
 }
 
+@Keep
+@IgnoreExtraProperties
+data class PromoBannerEntity(
+    @DocumentId val id: String = "",
+    val placement: String = PromoPlacement.HOME,
+    val title: String = "",
+    val subtitle: String = "",
+    val ctaLabel: String = "",
+    val targetAction: String = "matches",
+    val actionUrl: String = "",
+    val imageUrl: String = "",
+    val imageBase64: String = "",
+    val active: Boolean = true,
+    val sortOrder: Int = 1,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+object PromoPlacement {
+    const val HOME = "HOME"
+    const val WELCOME = "WELCOME"
+    const val BOTH = "BOTH"
+}
+
 object TransactionStatus {
     const val PENDING = "PENDING"
     const val APPROVED = "APPROVED"
