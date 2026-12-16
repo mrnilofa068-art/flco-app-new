@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,12 +44,14 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -113,6 +120,10 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.NeonEmeraldContainer
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ProBadgeBlack
+import com.example.ui.theme.ProBadgeGold
+import com.example.ui.theme.ProBadgeGoldBright
+import com.example.ui.theme.ProBadgeRed
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceElevated
@@ -120,7 +131,12 @@ import com.example.ui.theme.SlateSurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.util.FalcoProBadge
 import com.example.util.FlcoSoundEffects
+import com.example.util.PlayerNameWithProBadge
+import com.example.util.PlayerProfileAvatar
+import com.example.util.ProfileAvatarCropDialog
+import com.example.util.decodeUriToEditableBitmap
 import com.example.util.observeTapSound
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -919,9 +935,12 @@ fun ProfileScreen(
     user: UserEntity,
     notificationsEnabled: Boolean = false,
     canOpenHiddenConsole: Boolean = false,
+    isSavingAvatar: Boolean = false,
     onOpenHiddenConsole: () -> Unit = {},
     onConfigureNotifications: () -> Unit = {},
     onUpdateProfile: (String, String) -> Unit,
+    onSaveProfileAvatar: (String, () -> Unit) -> Unit = { _, _ -> },
+    onRemoveProfileAvatar: (() -> Unit) -> Unit = { _ -> },
     onDownloadRecoveryCard: () -> Unit,
     onNavigateToWallet: () -> Unit = {},
     onOpenAllStatements: () -> Unit = {},
@@ -934,8 +953,21 @@ fun ProfileScreen(
     val context = LocalContext.current
     val soundEnabled by FlcoSoundEffects.soundEnabled.collectAsStateWithLifecycle()
     var showEditDialog by remember { mutableStateOf(false) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var secretTapCount by remember { mutableIntStateOf(0) }
     var lastSecretTapMs by remember { mutableLongStateOf(0L) }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            decodeUriToEditableBitmap(context, uri)
+                .onSuccess { bmp -> pendingCropBitmap = bmp }
+                .onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Could not load selected picture.", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -955,17 +987,120 @@ fun ProfileScreen(
                     modifier = Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_player_avatar_1796888545969),
-                        contentDescription = "Player Avatar",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
-                            .size(92.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, EmberOrange, CircleShape)
+                            .clickable(enabled = !isSavingAvatar) {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("profile_avatar_picker_trigger"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerProfileAvatar(
+                            profileImageBase64 = user.profileImageBase64,
+                            fallbackName = user.playerName,
+                            size = 94.dp,
+                            showProBadge = user.proBadgeEnabled,
+                            badgeSize = 28.dp,
+                            fallbackDrawableRes = R.drawable.img_player_avatar_1796888545969,
+                            borderColor = EmberOrange
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isSavingAvatar,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_change_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoCamera,
+                                contentDescription = "Change profile photo",
+                                tint = CyberGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (user.profileImageBase64.isBlank()) "Upload Photo" else "Change Photo",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyberGold
+                            )
+                        }
+
+                        if (user.profileImageBase64.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onRemoveProfileAvatar {} },
+                                enabled = !isSavingAvatar,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_remove_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Remove profile photo",
+                                    tint = CrimsonAlert,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Remove",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CrimsonAlert
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    PlayerNameWithProBadge(
+                        name = user.playerName,
+                        proBadgeEnabled = user.proBadgeEnabled,
+                        textStyle = MaterialTheme.typography.headlineMedium,
+                        textColor = TextPrimary,
+                        badgeSize = 24.dp
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(text = user.playerName, style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                    if (user.proBadgeEnabled) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            color = ProBadgeBlack,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ProBadgeGold.copy(alpha = 0.85f)),
+                            modifier = Modifier.testTag("profile_falco_pro_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FalcoProBadge(size = 18.dp)
+                                Text(
+                                    text = "FALCO PRO MEMBER",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ProBadgeGoldBright
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(text = "FF UID: ${user.ffUid}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     if (user.email.isNotBlank()) {
                         Spacer(modifier = Modifier.height(2.dp))
@@ -1402,6 +1537,31 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditDialog = false }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    val cropBmp = pendingCropBitmap
+    if (cropBmp != null) {
+        ProfileAvatarCropDialog(
+            sourceBitmap = cropBmp,
+            hasExistingAvatar = user.profileImageBase64.isNotBlank(),
+            isSaving = isSavingAvatar,
+            onDismiss = {
+                pendingCropBitmap?.recycle()
+                pendingCropBitmap = null
+            },
+            onRemoveExisting = {
+                onRemoveProfileAvatar {
+                    pendingCropBitmap?.recycle()
+                    pendingCropBitmap = null
+                }
+            },
+            onConfirmCroppedBase64 = { base64 ->
+                onSaveProfileAvatar(base64) {
+                    pendingCropBitmap?.recycle()
+                    pendingCropBitmap = null
+                }
             }
         )
     }

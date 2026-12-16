@@ -3,6 +3,7 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -74,6 +75,17 @@ private fun getAppSigningSha1(context: Context): String? = runCatching {
     digest.joinToString(":") { "%02X".format(it) }
 }.getOrNull()
 
+private const val REGISTERED_DEBUG_SHA1 = "9A:F6:2C:C1:68:05:E7:4E:E4:FE:73:1C:59:7D:E0:61:D9:08:52:A4"
+
+private fun buildSha1MismatchNoticeIfApplicable(context: Context): String? {
+    val sha1 = getAppSigningSha1(context) ?: return null
+    return if (!sha1.equals(REGISTERED_DEBUG_SHA1, ignoreCase = true)) {
+        "এই APK-এর SHA-1 কী Firebase-এ যোগ করা নেই, তাই Google লগইন সম্পন্ন হচ্ছে না।\nApp SHA-1: $sha1\nসমাধান: Firebase Console (falco-c3260)-এ এই SHA-1 যোগ করুন অথবা Debug APK বিল্ড করুন।"
+    } else {
+        null
+    }
+}
+
 private fun isExplicitUserCancellation(message: String?): Boolean {
     val clean = message?.trim().orEmpty()
     if (clean.isEmpty()) return true
@@ -113,10 +125,11 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
+    val mutableActivityContext = MutableContextWrapper(activity)
     scope.launch {
         try {
             withTimeout(10_000L) {
-                val cred = credentialManager.getCredential(activity, request).credential
+                val cred = credentialManager.getCredential(mutableActivityContext, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                     Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -157,11 +170,12 @@ fun onGoogleSignInClicked(
         .addCredentialOption(signInOption)
         .build()
 
+    val mutableActivityContext = MutableContextWrapper(activity)
     return scope.launch {
         try {
             val cred = try {
                 withTimeout(90_000L) {
-                    credentialManager.getCredential(activity, primaryRequest).credential
+                    credentialManager.getCredential(mutableActivityContext, primaryRequest).credential
                 }
             } catch (timeoutErr: TimeoutCancellationException) {
                 throw IllegalStateException(
@@ -184,7 +198,7 @@ fun onGoogleSignInClicked(
                         .build()
                     try {
                         withTimeout(90_000L) {
-                            credentialManager.getCredential(activity, fallbackRequest).credential
+                            credentialManager.getCredential(mutableActivityContext, fallbackRequest).credential
                         }
                     } catch (timeoutErr: TimeoutCancellationException) {
                         throw IllegalStateException(
@@ -220,8 +234,11 @@ fun onGoogleSignInClicked(
             onAuthError("Google Sign-In timed out. Check your internet connection & Google Play Services, then try again.")
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            val shaMismatch = buildSha1MismatchNoticeIfApplicable(context)
             val msg = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message.orEmpty()
-            if (isExplicitUserCancellation(msg)) {
+            if (shaMismatch != null) {
+                onAuthError(shaMismatch)
+            } else if (isExplicitUserCancellation(msg)) {
                 onAuthCancelled()
             } else {
                 val sha1 = getAppSigningSha1(context)
@@ -232,17 +249,27 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: NoCredentialException) {
             Log.e("Auth", "No Google credentials available", e)
-            val sha1 = getAppSigningSha1(context)
-            val shaHint = if (!sha1.isNullOrBlank()) "\nApp SHA-1: $sha1" else ""
-            onAuthError("Google credential not available or SHA-1 mismatch in Firebase.$shaHint")
+            val shaMismatch = buildSha1MismatchNoticeIfApplicable(context)
+            if (shaMismatch != null) {
+                onAuthError(shaMismatch)
+            } else {
+                val sha1 = getAppSigningSha1(context)
+                val shaHint = if (!sha1.isNullOrBlank()) "\nApp SHA-1: $sha1" else ""
+                onAuthError("Google credential not available or SHA-1 mismatch in Firebase.$shaHint")
+            }
         } catch (e: GetCredentialException) {
             Log.e("Auth", "Credential Manager error: ${e.type} - ${e.message}", e)
-            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-                ?: e.localizedMessage
-                ?: "Google Sign-In failed."
-            val sha1 = getAppSigningSha1(context)
-            val shaHint = if (!sha1.isNullOrBlank()) "\nApp SHA-1: $sha1" else ""
-            onAuthError("$detail$shaHint")
+            val shaMismatch = buildSha1MismatchNoticeIfApplicable(context)
+            if (shaMismatch != null) {
+                onAuthError(shaMismatch)
+            } else {
+                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.localizedMessage
+                    ?: "Google Sign-In failed."
+                val sha1 = getAppSigningSha1(context)
+                val shaHint = if (!sha1.isNullOrBlank()) "\nApp SHA-1: $sha1" else ""
+                onAuthError("$detail$shaHint")
+            }
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")

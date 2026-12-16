@@ -67,7 +67,8 @@ internal fun AdminControlSettingsTab(
     onSaveAppSettings: (String, String, String, String, String) -> Unit,
     onOpenChangeAdminCredentials: () -> Unit,
     onExitToPlayerPanel: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    showSegmentedHeader: Boolean = true
 ) {
     val activeAdsCount = remember(promoBanners) { promoBanners.count { it.active } }
 
@@ -78,16 +79,18 @@ internal fun AdminControlSettingsTab(
     var giftVideoUrl by remember(appSettings.giftVideoUrl) { mutableStateOf(appSettings.giftVideoUrl) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
-            AdminSegmentedBar(
-                items = listOf(
-                    AdminSegmentItem("Promo Ads", activeAdsCount, CyberGold),
-                    AdminSegmentItem("Support", null, CyanTactical),
-                    AdminSegmentItem("Security", null, CrimsonAlert)
-                ),
-                selectedIndex = subTab,
-                onSelect = onSubTabChange
-            )
+        if (showSegmentedHeader) {
+            Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
+                AdminSegmentedBar(
+                    items = listOf(
+                        AdminSegmentItem("Promo Ads", activeAdsCount, CyberGold),
+                        AdminSegmentItem("Support", null, CyanTactical),
+                        AdminSegmentItem("Security", null, CrimsonAlert)
+                    ),
+                    selectedIndex = subTab,
+                    onSelect = onSubTabChange
+                )
+            }
         }
 
         when (subTab) {

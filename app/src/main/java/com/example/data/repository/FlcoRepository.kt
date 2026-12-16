@@ -5,13 +5,21 @@ import android.util.Log
 import com.example.R
 import com.example.data.local.AdminConfig
 import com.example.data.local.AppSettings
+import com.example.data.local.BadgeActionType
+import com.example.data.local.BadgeAuditLogEntity
+import com.example.data.local.BroadcastMatchSnapshot
+import com.example.data.local.BroadcastPlayerSnapshot
+import com.example.data.local.BroadcastStatus
+import com.example.data.local.BroadcastTeamSnapshot
 import com.example.data.local.GiftTransferEntity
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.PromoBannerEntity
 import com.example.data.local.PromoPlacement
 import com.example.data.local.RegistrationEntity
+import com.example.data.local.TeamApprovalStatus
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
 import com.example.data.local.TransactionStatus
@@ -393,6 +401,23 @@ class FlcoRepository(
         )
     }
 
+    fun observeBadgeAuditLogsForAdmin(): Flow<List<BadgeAuditLogEntity>> = flow {
+        val uid = requireUserId()
+        val path = "badge_audit_logs"
+        emitAll(
+            db.collection(path)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(100)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(BadgeAuditLogEntity::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
     private fun logAndRethrowIfNeeded(error: Throwable, op: OperationType, path: String, expectedUid: String): Nothing {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -462,6 +487,7 @@ class FlcoRepository(
                     "walletBalance" to 0.0,
                     "totalWon" to 0.0,
                     "matchesPlayed" to 0,
+                    "totalKills" to 0,
                     "referralCode" to referralCode,
                     "referredByAuthUid" to "",
                     "referredByUserId" to "",
@@ -469,6 +495,9 @@ class FlcoRepository(
                     "referralEarnings" to 0.0,
                     "banned" to false,
                     "banReason" to "",
+                    "profileImageBase64" to "",
+                    "proBadgeEnabled" to false,
+                    "proBadgeGrantedBy" to "",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -496,6 +525,9 @@ class FlcoRepository(
                         "matchesPlayed" to 0,
                         "totalWon" to 0.0,
                         "monthlyWon" to 0.0,
+                        "totalKills" to 0,
+                        "profileImageBase64" to "",
+                        "proBadgeEnabled" to false,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -510,6 +542,7 @@ class FlcoRepository(
                     walletBalance = 0.0,
                     totalWon = 0.0,
                     matchesPlayed = 0,
+                    totalKills = 0,
                     referralCode = referralCode,
                     banned = false,
                     banReason = ""
@@ -545,6 +578,7 @@ class FlcoRepository(
                     val lbSnap = tx.get(lbRef)
                     val pSnap = tx.get(playerRef)
                     val existingLbMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                    val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
                     if (pSnap.exists() && pSnap.getString("referralCode").isNullOrBlank()) {
                         tx.update(
                             playerRef,
@@ -574,6 +608,9 @@ class FlcoRepository(
                                 "matchesPlayed" to player.matchesPlayed,
                                 "totalWon" to player.totalWon,
                                 "monthlyWon" to existingLbMonthly.coerceAtMost(player.totalWon),
+                                "totalKills" to existingLbKills,
+                                "profileImageBase64" to player.profileImageBase64,
+                                "proBadgeEnabled" to player.proBadgeEnabled,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -832,6 +869,7 @@ class FlcoRepository(
                 ) ?: error("Player profile not found.")
                 val lbSnap = tx.get(lbRef)
                 val existingMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
                 val refCode = player.referralCode.ifBlank { generateReferralCode(player.sequenceNumber.coerceAtLeast(1L)) }
 
                 tx.update(
@@ -864,6 +902,9 @@ class FlcoRepository(
                             "matchesPlayed" to player.matchesPlayed,
                             "totalWon" to player.totalWon,
                             "monthlyWon" to existingMonthly.coerceAtMost(player.totalWon),
+                            "totalKills" to existingLbKills,
+                            "profileImageBase64" to player.profileImageBase64,
+                            "proBadgeEnabled" to player.proBadgeEnabled,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -878,18 +919,158 @@ class FlcoRepository(
         }
     }
 
+    suspend fun updatePlayerAvatar(imageBase64: String): Result<Unit> {
+        val cleanBase64 = imageBase64.trim()
+        if (cleanBase64.length > 210_000) {
+            return Result.failure(IllegalArgumentException("Profile image is too large. Please crop a smaller image."))
+        }
+        var docPath = "players"
+        return try {
+            val uid = requireUserId()
+            val playerRef = db.collection("players").document(uid)
+            val lbRef = db.collection("leaderboard_entries").document(uid)
+            docPath = playerRef.path
+            db.runTransaction { tx ->
+                val player = tx.get(playerRef).toObject(
+                    UserEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Player profile not found.")
+                if (player.banned) {
+                    error("Account ${player.userId} is banned.")
+                }
+                val lbSnap = tx.get(lbRef)
+                val existingMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
+
+                tx.update(
+                    playerRef,
+                    mapOf(
+                        "profileImageBase64" to cleanBase64,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (player.userId.isNotBlank()) {
+                    tx.set(
+                        lbRef,
+                        mapOf(
+                            "authUid" to uid,
+                            "userId" to player.userId,
+                            "playerName" to player.playerName.ifBlank { "Player ${player.userId.takeLast(4)}" }.take(40),
+                            "matchesPlayed" to player.matchesPlayed,
+                            "totalWon" to player.totalWon,
+                            "monthlyWon" to existingMonthly.coerceAtMost(player.totalWon),
+                            "totalKills" to existingLbKills,
+                            "profileImageBase64" to cleanBase64,
+                            "proBadgeEnabled" to player.proBadgeEnabled,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetProBadge(
+        targetAuthUid: String,
+        grantBadge: Boolean,
+        reason: String = ""
+    ): Result<UserEntity> {
+        val path = "players/$targetAuthUid"
+        return try {
+            val adminUid = requireUserId()
+            val adminEmail = auth.currentUser?.email?.trim().orEmpty().ifBlank { "Admin" }.take(120)
+            val playerRef = db.document(path)
+            val lbRef = db.collection("leaderboard_entries").document(targetAuthUid)
+            val auditRef = db.collection("badge_audit_logs").document()
+
+            val updated = db.runTransaction { tx ->
+                val player = tx.get(playerRef).toObject(
+                    UserEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Player not found.")
+                val lbSnap = tx.get(lbRef)
+                val existingMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
+
+                tx.update(
+                    playerRef,
+                    mapOf(
+                        "proBadgeEnabled" to grantBadge,
+                        "proBadgeGrantedBy" to if (grantBadge) adminEmail else "",
+                        "proBadgeGrantedAt" to if (grantBadge) FieldValue.serverTimestamp() else null,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (player.userId.isNotBlank()) {
+                    tx.set(
+                        lbRef,
+                        mapOf(
+                            "authUid" to player.authUid,
+                            "userId" to player.userId,
+                            "playerName" to player.playerName.ifBlank { "Player ${player.userId.takeLast(4)}" }.take(40),
+                            "matchesPlayed" to player.matchesPlayed,
+                            "totalWon" to player.totalWon,
+                            "monthlyWon" to existingMonthly.coerceAtMost(player.totalWon),
+                            "totalKills" to existingLbKills,
+                            "profileImageBase64" to player.profileImageBase64,
+                            "proBadgeEnabled" to grantBadge,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                tx.set(
+                    auditRef,
+                    mapOf(
+                        "targetAuthUid" to player.authUid,
+                        "targetUserId" to player.userId,
+                        "targetPlayerName" to player.playerName.ifBlank { "Player ${player.userId.takeLast(4)}" }.take(40),
+                        "action" to if (grantBadge) BadgeActionType.GRANTED else BadgeActionType.REVOKED,
+                        "reason" to reason.trim().ifBlank {
+                            if (grantBadge) "Granted via Admin Panel" else "Revoked via Admin Panel"
+                        }.take(200),
+                        "adminAuthUid" to adminUid,
+                        "adminEmail" to adminEmail,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                player.copy(
+                    proBadgeEnabled = grantBadge,
+                    proBadgeGrantedBy = if (grantBadge) adminEmail else ""
+                )
+            }.await()
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun joinTournament(
         tournamentId: String,
         inGameName: String,
         ffUid: String,
         teamSize: Int = 1,
         teammateUids: List<String> = emptyList(),
-        teammateNames: List<String> = emptyList()
+        teammateNames: List<String> = emptyList(),
+        teamShortName: String = "",
+        teamFullName: String = "",
+        teamLogoUrl: String = ""
     ): Result<RegistrationEntity> {
         val cleanIgn = inGameName.replace(",", " ").trim()
         val cleanUid = ffUid.replace(",", "").trim()
         val sanitizedNames = teammateNames.map { it.replace(",", " ").trim() }
         val sanitizedUids = teammateUids.map { it.replace(",", "").trim() }
+        val normalizedShort = normalizeTeamShortName(teamShortName)
+        val cleanFullTeam = teamFullName.trim().take(60)
+        val cleanLogoUrl = teamLogoUrl.trim().take(400)
 
         if (!isValidFreeFireName(cleanIgn)) {
             return Result.failure(
@@ -925,20 +1106,39 @@ class FlcoRepository(
 
                 val lbSnap = tx.get(lbRef)
                 val existingMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
                 val referrerAuthUid = player.referredByAuthUid.trim()
                 val referrerRef = if (referrerAuthUid.isNotEmpty() && referrerAuthUid != uid) {
                     db.collection("players").document(referrerAuthUid)
                 } else null
                 val referrerSnap = referrerRef?.let { tx.get(it) }
 
+                val existingRegSnap = tx.get(regRef)
+                val isProLegend = isProLegendMode(tournament.mode)
+                val shortLockRef = if (isProLegend && isValidTeamShortName(normalizedShort)) {
+                    tourRef.collection("team_short_names").document(normalizedShort)
+                } else null
+                val shortLockSnap = shortLockRef?.let { tx.get(it) }
+
                 if (tournament.status == TournamentStatus.COMPLETED) {
                     error("This tournament is already completed.")
                 }
-                if (tx.get(regRef).exists()) {
+                if (existingRegSnap.exists()) {
                     error("You already joined this tournament.")
                 }
                 if (tournament.joinedCount >= tournament.maxSlots) {
                     error("All ${tournament.maxSlots} slots are full.")
+                }
+                if (isProLegend) {
+                    if (!isValidTeamShortName(normalizedShort)) {
+                        error("Enter a valid Team Short Name (2–8 letters/numbers, e.g. REC).")
+                    }
+                    if (!isValidTeamFullName(cleanFullTeam)) {
+                        error("Enter your Team Full Name (2–60 characters, e.g. Royal Sports Club).")
+                    }
+                    if (shortLockSnap?.exists() == true) {
+                        error("Team Short Name '$normalizedShort' is already taken in this match.")
+                    }
                 }
 
                 val requiredTeamSize = requiredTeamSizeForMode(tournament.mode)
@@ -969,6 +1169,10 @@ class FlcoRepository(
                 val teammatesUidsJoined = cleanTeammatesUids.joinToString(", ").take(160)
                 val teammatesNamesJoined = cleanTeammatesNames.joinToString(", ").take(200)
                 val newMatchesPlayed = player.matchesPlayed + 1
+                val generatedTeamId = if (isProLegend || normalizedShort.isNotEmpty()) {
+                    "TM-${normalizedShort.ifBlank { uid.take(4).uppercase() }}-${slotNumber.toString().padStart(2, '0')}"
+                } else ""
+                val teamApprovalStatus = if (isProLegend) TeamApprovalStatus.PENDING else TeamApprovalStatus.NONE
 
                 tx.update(
                     playerRef,
@@ -985,6 +1189,17 @@ class FlcoRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                if (shortLockRef != null) {
+                    tx.set(
+                        shortLockRef,
+                        mapOf(
+                            "registrationId" to regRef.id,
+                            "authUid" to uid,
+                            "teamShortName" to normalizedShort,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
                 tx.set(
                     regRef,
                     mapOf(
@@ -1000,6 +1215,14 @@ class FlcoRepository(
                         "entryFeePaid" to totalFee,
                         "killsAwarded" to 0,
                         "prizeWon" to 0.0,
+                        "teamId" to generatedTeamId,
+                        "teamShortName" to normalizedShort,
+                        "teamFullName" to cleanFullTeam,
+                        "teamLogoUrl" to cleanLogoUrl,
+                        "teamApprovalStatus" to teamApprovalStatus,
+                        "placementPoints" to 0,
+                        "totalPoints" to 0,
+                        "teamRanking" to 0,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1014,6 +1237,9 @@ class FlcoRepository(
                         "matchesPlayed" to newMatchesPlayed,
                         "totalWon" to player.totalWon,
                         "monthlyWon" to existingMonthly.coerceAtMost(player.totalWon),
+                        "totalKills" to existingLbKills,
+                        "profileImageBase64" to player.profileImageBase64,
+                        "proBadgeEnabled" to player.proBadgeEnabled,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1083,7 +1309,12 @@ class FlcoRepository(
                     teammateNames = teammatesNamesJoined,
                     teammateUids = teammatesUidsJoined,
                     slotNumber = slotNumber,
-                    entryFeePaid = totalFee
+                    entryFeePaid = totalFee,
+                    teamId = generatedTeamId,
+                    teamShortName = normalizedShort,
+                    teamFullName = cleanFullTeam,
+                    teamLogoUrl = cleanLogoUrl,
+                    teamApprovalStatus = teamApprovalStatus
                 )
             }.await()
 
@@ -1101,7 +1332,8 @@ class FlcoRepository(
         inGameName: String,
         ffUid: String,
         teammateUids: List<String> = emptyList(),
-        teammateNames: List<String> = emptyList()
+        teammateNames: List<String> = emptyList(),
+        teamLogoUrl: String? = null
     ): Result<Unit> {
         val cleanIgn = inGameName.replace(",", " ").trim()
         val cleanUid = ffUid.replace(",", "").trim()
@@ -1171,16 +1403,17 @@ class FlcoRepository(
                     error("প্রতিটি প্লেয়ারের জন্য আলাদা Free Fire UID দিতে হবে।")
                 }
 
-                tx.update(
-                    regRef,
-                    mapOf(
-                        "inGameName" to cleanIgn.take(40),
-                        "ffUid" to cleanUid.take(30),
-                        "teammateNames" to cleanTeammatesNames.joinToString(", ").take(200),
-                        "teammateUids" to cleanTeammatesUids.joinToString(", ").take(160),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val updateMap = mutableMapOf<String, Any>(
+                    "inGameName" to cleanIgn.take(40),
+                    "ffUid" to cleanUid.take(30),
+                    "teammateNames" to cleanTeammatesNames.joinToString(", ").take(200),
+                    "teammateUids" to cleanTeammatesUids.joinToString(", ").take(160),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (teamLogoUrl != null) {
+                    updateMap["teamLogoUrl"] = teamLogoUrl.trim().take(400)
+                }
+                tx.update(regRef, updateMap)
             }.await()
 
             Result.success(Unit)
@@ -2053,6 +2286,8 @@ class FlcoRepository(
                         "rulesSummary" to rulesSummary.trim().ifEmpty {
                             "Fair play rules apply. Room ID & Password appear before match start."
                         }.take(400),
+                        "liveStreamUrl" to "",
+                        "broadcastStatus" to BroadcastStatus.OFFLINE,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -2073,24 +2308,173 @@ class FlcoRepository(
         roomPassword: String,
         status: String,
         matchTimeText: String? = null,
-        matchStartEpochMs: Long? = null
+        matchStartEpochMs: Long? = null,
+        entryFee: Double? = null,
+        liveStreamUrl: String? = null,
+        broadcastStatus: String? = null
     ): Result<Unit> {
         val path = "tournaments/$tournamentId"
         return try {
             requireUserId()
-            val updates = mutableMapOf<String, Any>(
-                "roomId" to roomId.trim().take(40),
-                "roomPassword" to roomPassword.trim().take(40),
-                "status" to status,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!matchTimeText.isNullOrBlank()) {
-                updates["matchTimeText"] = matchTimeText.trim().take(60)
-            }
-            if (matchStartEpochMs != null && matchStartEpochMs >= 0L) {
-                updates["matchStartEpochMs"] = matchStartEpochMs
-            }
-            db.document(path).update(updates).await()
+            val tourRef = db.document(path)
+            db.runTransaction { tx ->
+                val existing = tx.get(tourRef).toObject(
+                    TournamentEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Tournament not found.")
+
+                val updates = mutableMapOf<String, Any>(
+                    "roomId" to roomId.trim().take(40),
+                    "roomPassword" to roomPassword.trim().take(40),
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!matchTimeText.isNullOrBlank()) {
+                    updates["matchTimeText"] = matchTimeText.trim().take(60)
+                }
+                if (matchStartEpochMs != null && matchStartEpochMs >= 0L) {
+                    updates["matchStartEpochMs"] = matchStartEpochMs
+                }
+                if (entryFee != null) {
+                    if (entryFee < 0.0) error("Joining fee cannot be negative.")
+                    if (abs(entryFee - existing.entryFee) > 0.001) {
+                        if (!canEditJoiningFee(existing)) {
+                            error("Joining fee cannot be changed after registration closes or match starts.")
+                        }
+                        updates["entryFee"] = entryFee
+                    }
+                }
+                if (liveStreamUrl != null) {
+                    updates["liveStreamUrl"] = liveStreamUrl.trim().take(400)
+                }
+                if (broadcastStatus != null && broadcastStatus in listOf(
+                        BroadcastStatus.OFFLINE,
+                        BroadcastStatus.READY,
+                        BroadcastStatus.LIVE,
+                        BroadcastStatus.ENDED
+                    )
+                ) {
+                    updates["broadcastStatus"] = broadcastStatus
+                }
+                tx.update(tourRef, updates)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminReviewTeamIdentity(
+        registrationId: String,
+        teamShortName: String,
+        teamFullName: String,
+        teamLogoUrl: String,
+        approvalStatus: String
+    ): Result<Unit> {
+        val normalizedShort = normalizeTeamShortName(teamShortName)
+        val cleanFull = teamFullName.trim().take(60)
+        val cleanLogo = teamLogoUrl.trim().take(400)
+        if (!isValidTeamShortName(normalizedShort)) {
+            return Result.failure(IllegalArgumentException("Team Short Name must be 2–8 letters/numbers."))
+        }
+        if (!isValidTeamFullName(cleanFull)) {
+            return Result.failure(IllegalArgumentException("Team Full Name must be 2–60 characters."))
+        }
+        val path = "registrations/$registrationId"
+        return try {
+            requireUserId()
+            val regRef = db.document(path)
+            db.runTransaction { tx ->
+                val reg = tx.get(regRef).toObject(
+                    RegistrationEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Registration not found.")
+                val tourRef = db.collection("tournaments").document(reg.tournamentId)
+                val oldShort = normalizeTeamShortName(reg.teamShortName)
+                val oldLockRef = if (oldShort.isNotEmpty()) tourRef.collection("team_short_names").document(oldShort) else null
+                val newLockRef = tourRef.collection("team_short_names").document(normalizedShort)
+                val oldLockSnap = oldLockRef?.let { tx.get(it) }
+                val newLockSnap = if (normalizedShort != oldShort) tx.get(newLockRef) else oldLockSnap
+
+                if (normalizedShort != oldShort && newLockSnap?.exists() == true) {
+                    val heldByReg = newLockSnap.getString("registrationId").orEmpty()
+                    if (heldByReg != reg.id) {
+                        error("Team Short Name '$normalizedShort' is already used by another team in this match.")
+                    }
+                }
+
+                if (oldLockRef != null && oldLockSnap?.exists() == true &&
+                    (oldShort != normalizedShort || approvalStatus == TeamApprovalStatus.REJECTED)
+                ) {
+                    tx.delete(oldLockRef)
+                }
+
+                if (approvalStatus != TeamApprovalStatus.REJECTED) {
+                    tx.set(
+                        newLockRef,
+                        mapOf(
+                            "registrationId" to reg.id,
+                            "authUid" to reg.authUid,
+                            "teamShortName" to normalizedShort,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                val teamId = reg.teamId.ifBlank {
+                    "TM-$normalizedShort-${reg.slotNumber.coerceAtLeast(1).toString().padStart(2, '0')}"
+                }
+                tx.update(
+                    regRef,
+                    mapOf(
+                        "teamId" to teamId,
+                        "teamShortName" to normalizedShort,
+                        "teamFullName" to cleanFull,
+                        "teamLogoUrl" to cleanLogo,
+                        "teamApprovalStatus" to approvalStatus,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateTeamBroadcastScore(
+        registrationId: String,
+        placementPoints: Int,
+        teamRanking: Int
+    ): Result<Unit> {
+        if (placementPoints < 0) return Result.failure(IllegalArgumentException("Placement points cannot be negative."))
+        if (teamRanking !in 0..100) return Result.failure(IllegalArgumentException("Team ranking must be 0–100."))
+        val path = "registrations/$registrationId"
+        return try {
+            requireUserId()
+            val regRef = db.document(path)
+            db.runTransaction { tx ->
+                val reg = tx.get(regRef).toObject(
+                    RegistrationEntity::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: error("Registration not found.")
+                val computedTotal = reg.killsAwarded + placementPoints
+                tx.update(
+                    regRef,
+                    mapOf(
+                        "placementPoints" to placementPoints,
+                        "totalPoints" to computedTotal,
+                        "teamRanking" to teamRanking,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2155,23 +2539,31 @@ class FlcoRepository(
                 val lbRef = db.collection("leaderboard_entries").document(reg.authUid)
                 val lbSnap = tr.get(lbRef)
                 val existingMonthly = lbSnap.getDouble("monthlyWon") ?: 0.0
+                val existingLbKills = (lbSnap.getLong("totalKills") ?: player.totalKills.toLong()).toInt().coerceAtLeast(0)
+
+                val nextKillsAwarded = reg.killsAwarded + kills
+                val nextTotalPoints = nextKillsAwarded + reg.placementPoints
 
                 tr.update(
                     regRef,
                     mapOf(
-                        "killsAwarded" to (reg.killsAwarded + kills),
+                        "killsAwarded" to nextKillsAwarded,
                         "prizeWon" to (reg.prizeWon + prizeAmount),
+                        "totalPoints" to nextTotalPoints,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                if (prizeAmount > 0) {
+                if (kills > 0 || prizeAmount > 0) {
                     val newTotalWon = player.totalWon + prizeAmount
                     val newMonthlyWon = existingMonthly + prizeAmount
+                    val newTotalKills = player.totalKills + kills
+                    val newLbKills = maxOf(newTotalKills, existingLbKills + kills)
                     tr.update(
                         playerRef,
                         mapOf(
                             "walletBalance" to (player.walletBalance + prizeAmount),
                             "totalWon" to newTotalWon,
+                            "totalKills" to newTotalKills,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -2184,9 +2576,14 @@ class FlcoRepository(
                             "matchesPlayed" to player.matchesPlayed,
                             "totalWon" to newTotalWon,
                             "monthlyWon" to newMonthlyWon.coerceAtMost(newTotalWon),
+                            "totalKills" to newLbKills,
+                            "profileImageBase64" to player.profileImageBase64,
+                            "proBadgeEnabled" to player.proBadgeEnabled,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
+                }
+                if (prizeAmount > 0) {
                     tr.set(
                         txRef,
                         mapOf(
@@ -2426,11 +2823,36 @@ class FlcoRepository(
             return "${cleanMethod}_${cleanTrx}".take(120)
         }
 
+        fun isProLegendMode(mode: String): Boolean {
+            val clean = mode.trim()
+            return clean.equals("Pro League", ignoreCase = true) ||
+                clean.equals("Pro Legend", ignoreCase = true)
+        }
+
+        fun normalizeTeamShortName(raw: String): String {
+            return raw.trim().uppercase().replace(Regex("[^A-Z0-9]"), "").take(8)
+        }
+
+        fun isValidTeamShortName(shortName: String): Boolean {
+            val clean = normalizeTeamShortName(shortName)
+            return clean.length in 2..8 && clean.matches(Regex("^[A-Z0-9]{2,8}$"))
+        }
+
+        fun isValidTeamFullName(fullName: String): Boolean {
+            val clean = fullName.trim()
+            return clean.length in 2..60
+        }
+
+        fun canEditJoiningFee(tournament: TournamentEntity): Boolean {
+            return tournament.status == TournamentStatus.UPCOMING &&
+                tournament.joinedCount < tournament.maxSlots
+        }
+
         fun requiredTeamSizeForMode(mode: String): Int = when {
             mode.contains("Squad", ignoreCase = true) ||
                 mode.contains("4v4", ignoreCase = true) ||
                 mode.contains("4 VS 4", ignoreCase = true) ||
-                mode.contains("Pro League", ignoreCase = true) -> 4
+                isProLegendMode(mode) -> 4
             mode.contains("Duo", ignoreCase = true) -> 2
             else -> 1
         }
@@ -2462,11 +2884,107 @@ class FlcoRepository(
             if (reg.userId.lowercase().contains(q)) return true
             if (reg.ffUid.lowercase().contains(q)) return true
             if (reg.inGameName.lowercase().contains(q)) return true
+            if (reg.teamShortName.lowercase().contains(q)) return true
+            if (reg.teamFullName.lowercase().contains(q)) return true
+            if (reg.teamId.lowercase().contains(q)) return true
             if (reg.teammateUids.lowercase().contains(q)) return true
             if (reg.teammateNames.lowercase().contains(q)) return true
             return reg.rosterMembers().any { member ->
                 member.ffUid.lowercase().contains(q) || member.name.lowercase().contains(q)
             }
+        }
+
+        fun buildBroadcastMatchSnapshot(
+            tournament: TournamentEntity,
+            registrations: List<RegistrationEntity>,
+            appearancesByAuthUid: Map<String, PlayerPublicAppearance>
+        ): BroadcastMatchSnapshot {
+            val sortedTeams = registrations.sortedWith(
+                compareBy<RegistrationEntity> { if (it.teamRanking > 0) it.teamRanking else Int.MAX_VALUE }
+                    .thenByDescending { it.computedTotalPoints() }
+                    .thenBy { it.slotNumber }
+            )
+            val teamSnapshots = sortedTeams.mapIndexed { idx, reg ->
+                val appearance = appearancesByAuthUid[reg.authUid]
+                val members = reg.rosterMembers()
+                val players = members.mapIndexed { mIdx, member ->
+                    BroadcastPlayerSnapshot(
+                        playerName = member.name,
+                        ffUid = member.ffUid,
+                        profileImageAvailable = mIdx == 0 && (appearance?.profileImageBase64?.isNotBlank() == true),
+                        proBadgeEnabled = mIdx == 0 && (appearance?.proBadgeEnabled == true)
+                    )
+                }
+                BroadcastTeamSnapshot(
+                    teamId = reg.teamId.ifBlank { "TM-${reg.slotNumber.toString().padStart(2, '0')}" },
+                    slotNumber = reg.slotNumber,
+                    teamShortName = reg.teamShortName,
+                    teamFullName = reg.teamFullName,
+                    teamLogoUrl = reg.teamLogoUrl,
+                    teamApprovalStatus = reg.teamApprovalStatus,
+                    killPoints = reg.killsAwarded,
+                    placementPoints = reg.placementPoints,
+                    totalPoints = reg.computedTotalPoints(),
+                    teamRanking = if (reg.teamRanking > 0) reg.teamRanking else (idx + 1),
+                    players = players
+                )
+            }
+            return BroadcastMatchSnapshot(
+                matchId = tournament.id,
+                tournamentId = tournament.id,
+                roomSerialNumber = tournament.roomSerialNumber,
+                title = tournament.title,
+                mode = tournament.mode,
+                mapName = tournament.mapName,
+                matchStatus = tournament.status,
+                liveStreamUrl = tournament.liveStreamUrl,
+                broadcastStatus = tournament.broadcastStatus,
+                teams = teamSnapshots
+            )
+        }
+
+        fun broadcastSnapshotToJson(snapshot: BroadcastMatchSnapshot): String {
+            val teamsArray = JSONArray()
+            snapshot.teams.forEach { team ->
+                val playersArray = JSONArray()
+                team.players.forEach { p ->
+                    playersArray.put(
+                        JSONObject().apply {
+                            put("playerName", p.playerName)
+                            put("ffUid", p.ffUid)
+                            put("profileImageAvailable", p.profileImageAvailable)
+                            put("proBadgeEnabled", p.proBadgeEnabled)
+                        }
+                    )
+                }
+                teamsArray.put(
+                    JSONObject().apply {
+                        put("teamId", team.teamId)
+                        put("slotNumber", team.slotNumber)
+                        put("teamShortName", team.teamShortName)
+                        put("teamFullName", team.teamFullName)
+                        put("teamLogoUrl", team.teamLogoUrl)
+                        put("teamApprovalStatus", team.teamApprovalStatus)
+                        put("killPoints", team.killPoints)
+                        put("placementPoints", team.placementPoints)
+                        put("totalPoints", team.totalPoints)
+                        put("teamRanking", team.teamRanking)
+                        put("players", playersArray)
+                    }
+                )
+            }
+            return JSONObject().apply {
+                put("matchId", snapshot.matchId)
+                put("tournamentId", snapshot.tournamentId)
+                put("roomSerialNumber", snapshot.roomSerialNumber)
+                put("title", snapshot.title)
+                put("mode", snapshot.mode)
+                put("mapName", snapshot.mapName)
+                put("matchStatus", snapshot.matchStatus)
+                put("liveStreamUrl", snapshot.liveStreamUrl)
+                put("broadcastStatus", snapshot.broadcastStatus)
+                put("teams", teamsArray)
+            }.toString(2)
         }
 
         fun findTournamentByRoomSerial(

@@ -64,6 +64,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -72,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -85,9 +87,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.AppSettings
+import com.example.data.local.BadgeAuditLogEntity
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
@@ -143,6 +147,7 @@ import com.example.ui.theme.EmberOrange
 import com.example.ui.theme.EmberOrangeBright
 import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.FlcoTournamentTheme
+import com.example.ui.theme.HomeCanvasBg
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.NeonEmeraldContainer
@@ -441,6 +446,8 @@ private fun AuthenticatedFlcoApp(
     val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
     val allPaymentTokens by viewModel.allPaymentTokens.collectAsStateWithLifecycle()
     val adminConfig by viewModel.adminConfig.collectAsStateWithLifecycle()
+    val badgeAuditLogs by viewModel.badgeAuditLogs.collectAsStateWithLifecycle()
+    val playerAppearancesByUid by viewModel.playerAppearancesByUid.collectAsStateWithLifecycle()
     val joinSuccessRegistration by viewModel.joinSuccessRegistration.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -625,10 +632,21 @@ private fun AuthenticatedFlcoApp(
                     adminConfig = adminConfig,
                     appSettings = appSettings,
                     promoBanners = promoBanners,
+                    badgeAuditLogs = badgeAuditLogs,
+                    isBusy = isBusy,
                     onCreateTournament = viewModel::createTournament,
                     onUpdateRoomAndStatus = viewModel::updateTournamentRoomAndStatus,
                     onDeleteTournament = viewModel::deleteTournament,
                     onAwardPrize = viewModel::awardPrizeToParticipant,
+                    onReviewTeamIdentity = { regId, shortName, fullName, logoUrl, status ->
+                        viewModel.adminReviewTeamIdentity(regId, shortName, fullName, logoUrl, status)
+                    },
+                    onUpdateTeamBroadcastScore = { regId, placement, ranking ->
+                        viewModel.adminUpdateTeamBroadcastScore(regId, placement, ranking)
+                    },
+                    onSetProBadge = { targetUid, grant, reason ->
+                        viewModel.adminSetProBadge(targetUid, grant, reason)
+                    },
                     onApproveTransaction = viewModel::approveTransaction,
                     onRejectTransaction = viewModel::rejectTransaction,
                     onSavePaymentNumbers = viewModel::savePaymentNumbers,
@@ -729,6 +747,7 @@ private fun AuthenticatedFlcoApp(
                     appSettings = appSettings,
                     promoBanners = promoBanners,
                     leaderboardEntries = leaderboardEntries,
+                    playerAppearancesByUid = playerAppearancesByUid,
                     onConfigureNotifications = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !FlcoNotificationHelper.hasRuntimePermission(context)
@@ -760,6 +779,8 @@ private fun AuthenticatedFlcoApp(
                     onSendGift = viewModel::sendGiftBalance,
                     onApplyReferralCode = { code -> viewModel.applyReferralCode(code) },
                     onUpdateProfile = viewModel::updateProfile,
+                    onSaveProfileAvatar = viewModel::updatePlayerAvatar,
+                    onRemoveProfileAvatar = viewModel::removePlayerAvatar,
                     onDownloadRecoveryCard = { viewModel.downloadRecoveryCard(context, user) },
                     onOpenHiddenConsole = {
                         if (isCurrentUserAdmin) {
@@ -1012,10 +1033,11 @@ private fun UserMainShell(
     appSettings: AppSettings,
     promoBanners: List<PromoBannerEntity>,
     leaderboardEntries: List<LeaderboardEntryEntity>,
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance>,
     onConfigureNotifications: () -> Unit,
     onSelectDashboardTournament: (String?) -> Unit,
-    onJoinTournament: (String, String, String, Int, List<String>, List<String>) -> Unit,
-    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit,
+    onJoinTournament: (String, String, String, Int, List<String>, List<String>, String, String, String) -> Unit,
+    onUpdateRoster: (String, String, String, List<String>, List<String>, String?) -> Unit,
     onRefreshRoomClick: (String) -> Unit,
     onRequestDeposit: (String, String, String, String) -> Unit,
     onRequestWithdraw: (String, String, String) -> Unit,
@@ -1023,12 +1045,15 @@ private fun UserMainShell(
     onSendGift: (String, String, String, () -> Unit) -> Unit,
     onApplyReferralCode: (String) -> Unit,
     onUpdateProfile: (String, String) -> Unit,
+    onSaveProfileAvatar: (String, () -> Unit) -> Unit,
+    onRemoveProfileAvatar: (() -> Unit) -> Unit,
     onDownloadRecoveryCard: () -> Unit,
     onOpenHiddenConsole: () -> Unit,
     onLogout: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var activeSubScreen by rememberSaveable { mutableStateOf<String?>(null) } // "wallet", "my_matches", "refer", "leaderboard", "statements"
+    var homeSearchQuery by rememberSaveable { mutableStateOf("") }
     var scheduleInitialMode by rememberSaveable { mutableStateOf<String?>(null) }
     var scheduleNavToken by rememberSaveable { mutableIntStateOf(0) }
     var showWelcomePromo by rememberSaveable { mutableStateOf(true) }
@@ -1040,6 +1065,22 @@ private fun UserMainShell(
     var featuredDetailsTarget by remember { mutableStateOf<TournamentEntity?>(null) }
     var featuredJoinTarget by remember { mutableStateOf<TournamentEntity?>(null) }
     var featuredRoomTarget by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
+
+    val isHomeShowcase = activeSubScreen == null && selectedTab == 0
+    val isLeaderboardShowcase = activeSubScreen == "leaderboard"
+    val isLightSystemBars = isHomeShowcase || isLeaderboardShowcase
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(isLightSystemBars, view) {
+        val window = context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = isLightSystemBars
+        controller?.isAppearanceLightNavigationBars = isLightSystemBars
+        onDispose {
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+        }
+    }
 
     val joinedTournamentIds = remember(userRegistrations) {
         userRegistrations.map { it.tournamentId }.toSet()
@@ -1068,30 +1109,38 @@ private fun UserMainShell(
     }
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = if (isLightSystemBars) HomeCanvasBg else ObsidianBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            FalcoEsportsTopBar(
-                user = user,
-                alertCount = alertCount,
-                onWalletClick = { activeSubScreen = "wallet" },
-                onNotificationsClick = { showNotificationsInbox = true },
-                onSettingsClick = { showSettingsDialog = true }
-            )
+            if (!isLeaderboardShowcase) {
+                FalcoEsportsTopBar(
+                    user = user,
+                    alertCount = alertCount,
+                    isLightShowcase = isHomeShowcase,
+                    searchQuery = homeSearchQuery,
+                    onSearchQueryChange = { homeSearchQuery = it },
+                    onWalletClick = { activeSubScreen = "wallet" },
+                    onNotificationsClick = { showNotificationsInbox = true },
+                    onSettingsClick = { showSettingsDialog = true }
+                )
+            }
         },
         bottomBar = {
-            FalcoBottomNavBar(
-                selectedTab = selectedTab,
-                hasActiveSubScreen = activeSubScreen != null,
-                onSelectTab = { tabIndex ->
-                    activeSubScreen = null
-                    if (tabIndex == 1) {
-                        scheduleInitialMode = null
-                        scheduleNavToken += 1
+            if (!isLeaderboardShowcase) {
+                FalcoBottomNavBar(
+                    selectedTab = selectedTab,
+                    hasActiveSubScreen = activeSubScreen != null,
+                    isLightShowcase = isHomeShowcase,
+                    onSelectTab = { tabIndex ->
+                        activeSubScreen = null
+                        if (tabIndex == 1) {
+                            scheduleInitialMode = null
+                            scheduleNavToken += 1
+                        }
+                        selectedTab = tabIndex
                     }
-                    selectedTab = tabIndex
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -1170,6 +1219,7 @@ private fun UserMainShell(
                             userRegistrations = userRegistrations,
                             roomRosterRegistrations = roomRosterRegistrations,
                             selectedDashboardTournamentId = selectedDashboardTournamentId,
+                            playerAppearancesByUid = playerAppearancesByUid,
                             onSelectDashboardTournament = onSelectDashboardTournament,
                             onUpdateRoster = onUpdateRoster
                         )
@@ -1184,6 +1234,9 @@ private fun UserMainShell(
                 "leaderboard" -> LeaderboardScreen(
                     currentUser = user,
                     entries = leaderboardEntries,
+                    alertCount = alertCount,
+                    onWalletClick = { activeSubScreen = "wallet" },
+                    onNotificationsClick = { showNotificationsInbox = true },
                     onBack = { activeSubScreen = null }
                 )
                 "statements" -> AllStatementsScreen(
@@ -1196,6 +1249,7 @@ private fun UserMainShell(
                         tournaments = tournaments,
                         userRegistrations = userRegistrations,
                         promoBanners = promoBanners,
+                        searchQuery = homeSearchQuery,
                         onOpenTournaments = { openScheduleWithMode(ArenaModeCatalog.ALL_KEY) },
                         onOpenLiveMatches = {
                             val hasLive = tournaments.any { it.status == TournamentStatus.LIVE }
@@ -1212,7 +1266,8 @@ private fun UserMainShell(
                         onOpenFeaturedMatch = { tournament ->
                             onSelectDashboardTournament(tournament.id)
                             featuredDetailsTarget = tournament
-                        }
+                        },
+                        onSettingsClick = { showSettingsDialog = true }
                     )
                     1 -> TournamentsLobbyScreen(
                         user = user,
@@ -1220,6 +1275,7 @@ private fun UserMainShell(
                         userRegistrations = userRegistrations,
                         roomRosterRegistrations = roomRosterRegistrations,
                         promoBanners = promoBanners,
+                        playerAppearancesByUid = playerAppearancesByUid,
                         onSelectDashboardTournament = onSelectDashboardTournament,
                         onJoinTournament = onJoinTournament,
                         onUpdateRoster = onUpdateRoster,
@@ -1250,8 +1306,11 @@ private fun UserMainShell(
                         user = user,
                         notificationsEnabled = notificationsEnabled,
                         canOpenHiddenConsole = canOpenHiddenConsole,
+                        isSavingAvatar = isBusy,
                         onConfigureNotifications = onConfigureNotifications,
                         onUpdateProfile = onUpdateProfile,
+                        onSaveProfileAvatar = onSaveProfileAvatar,
+                        onRemoveProfileAvatar = onRemoveProfileAvatar,
                         onDownloadRecoveryCard = onDownloadRecoveryCard,
                         onNavigateToWallet = { activeSubScreen = "wallet" },
                         onOpenAllStatements = { activeSubScreen = "statements" },
@@ -1280,6 +1339,7 @@ private fun UserMainShell(
             tournament = tournament,
             userRegistration = userRegistrations.firstOrNull { it.tournamentId == tournament.id },
             registrations = roomRosterRegistrations.filter { it.tournamentId == tournament.id },
+            playerAppearancesByUid = playerAppearancesByUid,
             currentUserAuthUid = user.authUid,
             onDismiss = {
                 featuredDetailsTarget = null
@@ -1291,8 +1351,8 @@ private fun UserMainShell(
                 onSelectDashboardTournament(tournament.id)
                 onRefreshRoomClick(tournament.id)
             },
-            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames, logoUrl)
             }
         )
     }
@@ -1302,8 +1362,18 @@ private fun UserMainShell(
             tournament = tournament,
             user = user,
             onDismiss = { featuredJoinTarget = null },
-            onConfirmJoin = { ign, ffUid, teamSize, teammateUids, teammateNames ->
-                onJoinTournament(tournament.id, ign, ffUid, teamSize, teammateUids, teammateNames)
+            onConfirmJoin = { ign, ffUid, teamSize, teammateUids, teammateNames, shortName, fullName, logoUrl ->
+                onJoinTournament(
+                    tournament.id,
+                    ign,
+                    ffUid,
+                    teamSize,
+                    teammateUids,
+                    teammateNames,
+                    shortName,
+                    fullName,
+                    logoUrl
+                )
                 featuredJoinTarget = null
                 featuredDetailsTarget = null
             },

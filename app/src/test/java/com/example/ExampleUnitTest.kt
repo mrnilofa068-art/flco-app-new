@@ -1,9 +1,16 @@
 package com.example
 
+import com.example.data.local.BadgeActionType
+import com.example.data.local.BadgeAuditLogEntity
+import com.example.data.local.BroadcastStatus
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.RosterMember
+import com.example.data.local.TeamApprovalStatus
 import com.example.data.local.TournamentEntity
+import com.example.data.local.TournamentStatus
 import com.example.data.local.TransactionType
+import com.example.data.local.UserEntity
 import com.example.data.local.WalletTransactionEntity
 import com.example.data.repository.FlcoRepository
 import com.example.ui.screens.formatAmount
@@ -271,6 +278,157 @@ class ExampleUnitTest {
         assertFalse(FlcoRepository.canEditRegistrationRoster(nineMinsLater, nowMs))
         assertFalse(FlcoRepository.canEditRegistrationRoster(liveMatch, nowMs))
         assertFalse(FlcoRepository.canEditRegistrationRoster(completedMatch, nowMs))
+    }
+
+    @Test
+    fun `pro legend mode detection, team short full validation, and dynamic fee edit gating work`() {
+        assertTrue(FlcoRepository.isProLegendMode("Pro League"))
+        assertTrue(FlcoRepository.isProLegendMode("Pro Legend"))
+        assertTrue(FlcoRepository.isProLegendMode(" pro legend "))
+        assertFalse(FlcoRepository.isProLegendMode("BR Squad"))
+        assertFalse(FlcoRepository.isProLegendMode("CS 4v4"))
+
+        assertEquals("REC", FlcoRepository.normalizeTeamShortName(" rec!@# "))
+        assertEquals("FALCO123", FlcoRepository.normalizeTeamShortName("falco-123456"))
+        assertTrue(FlcoRepository.isValidTeamShortName("REC"))
+        assertTrue(FlcoRepository.isValidTeamShortName("FLC9"))
+        assertFalse(FlcoRepository.isValidTeamShortName("R"))
+        assertFalse(FlcoRepository.isValidTeamShortName("---"))
+
+        assertTrue(FlcoRepository.isValidTeamFullName("Royal Sports Club"))
+        assertFalse(FlcoRepository.isValidTeamFullName("A"))
+
+        val upcomingOpen = TournamentEntity(
+            id = "pro1",
+            mode = "Pro Legend",
+            status = TournamentStatus.UPCOMING,
+            joinedCount = 4,
+            maxSlots = 12,
+            entryFee = 120.0
+        )
+        assertTrue(FlcoRepository.canEditJoiningFee(upcomingOpen))
+        assertFalse(FlcoRepository.canEditJoiningFee(upcomingOpen.copy(joinedCount = 12)))
+        assertFalse(FlcoRepository.canEditJoiningFee(upcomingOpen.copy(status = TournamentStatus.LIVE)))
+        assertFalse(FlcoRepository.canEditJoiningFee(upcomingOpen.copy(status = TournamentStatus.COMPLETED)))
+    }
+
+    @Test
+    fun `registrationMatchesQuery searches team short name, full name, and team id, and broadcast snapshot ranks teams`() {
+        val recTeam = RegistrationEntity(
+            id = "pro1_uid1",
+            tournamentId = "pro1",
+            authUid = "uid1",
+            userId = "0000000001",
+            inGameName = "CaptainREC",
+            ffUid = "1122334455",
+            teamSize = 4,
+            teammateNames = "P2, P3, P4",
+            teammateUids = "2233445566, 3344556677, 4455667788",
+            slotNumber = 2,
+            teamId = "TM-02",
+            teamShortName = "REC",
+            teamFullName = "Royal Sports Club",
+            teamLogoUrl = "https://example.com/rec.png",
+            teamApprovalStatus = TeamApprovalStatus.APPROVED,
+            killsAwarded = 6,
+            placementPoints = 12,
+            teamRanking = 1
+        )
+        val alphaTeam = RegistrationEntity(
+            id = "pro1_uid2",
+            tournamentId = "pro1",
+            authUid = "uid2",
+            userId = "0000000002",
+            inGameName = "AlphaLead",
+            ffUid = "5566778899",
+            teamSize = 4,
+            slotNumber = 1,
+            teamId = "TM-01",
+            teamShortName = "ALP",
+            teamFullName = "Alpha Phantoms",
+            teamApprovalStatus = TeamApprovalStatus.PENDING,
+            killsAwarded = 4,
+            placementPoints = 5,
+            teamRanking = 2
+        )
+
+        assertTrue(FlcoRepository.registrationMatchesQuery(recTeam, "rec"))
+        assertTrue(FlcoRepository.registrationMatchesQuery(recTeam, "Royal Sports"))
+        assertTrue(FlcoRepository.registrationMatchesQuery(recTeam, "TM-02"))
+        assertFalse(FlcoRepository.registrationMatchesQuery(recTeam, "Alpha"))
+
+        val tournament = TournamentEntity(
+            id = "pro1",
+            title = "PRO LEGEND Grand Finale",
+            mode = "Pro Legend",
+            mapName = "Bermuda",
+            status = TournamentStatus.LIVE,
+            roomSerialNumber = 5,
+            liveStreamUrl = "https://youtube.com/live/falco",
+            broadcastStatus = BroadcastStatus.READY
+        )
+        val appearances = mapOf(
+            "uid1" to PlayerPublicAppearance(
+                authUid = "uid1",
+                playerName = "CaptainREC",
+                profileImageBase64 = "ZmFrZUJhc2U2NA==",
+                proBadgeEnabled = true
+            )
+        )
+
+        val snapshot = FlcoRepository.buildBroadcastMatchSnapshot(
+            tournament = tournament,
+            registrations = listOf(alphaTeam, recTeam),
+            appearancesByAuthUid = appearances
+        )
+
+        assertEquals("pro1", snapshot.matchId)
+        assertEquals(BroadcastStatus.READY, snapshot.broadcastStatus)
+        assertEquals("https://youtube.com/live/falco", snapshot.liveStreamUrl)
+        assertEquals(2, snapshot.teams.size)
+        assertEquals("REC", snapshot.teams[0].teamShortName)
+        assertEquals("Royal Sports Club", snapshot.teams[0].teamFullName)
+        assertEquals(18, snapshot.teams[0].totalPoints)
+        assertEquals(1, snapshot.teams[0].teamRanking)
+        assertTrue(snapshot.teams[0].players[0].profileImageAvailable)
+        assertTrue(snapshot.teams[0].players[0].proBadgeEnabled)
+        assertEquals("ALP", snapshot.teams[1].teamShortName)
+        assertFalse(snapshot.teams[1].players[0].proBadgeEnabled)
+    }
+
+    @Test
+    fun `pro legend fee calculation, pro badge default separation, and audit entity defaults behave strictly`() {
+        assertEquals(4, FlcoRepository.requiredTeamSizeForMode("Pro Legend"))
+        assertEquals(175.0, FlcoRepository.calculateEntryFee("Pro Legend", 175.0, 4), 0.001)
+        assertEquals(175.0, FlcoRepository.calculateEntryFee("Pro League", 175.0, 4), 0.001)
+
+        val defaultUser = UserEntity(authUid = "u1", userId = "0000000001", playerName = "FalcoHero")
+        assertFalse(defaultUser.proBadgeEnabled)
+        assertEquals("", defaultUser.profileImageBase64)
+        assertEquals("", defaultUser.proBadgeGrantedBy)
+
+        val reg = RegistrationEntity(
+            id = "pro1_u1",
+            tournamentId = "pro1",
+            authUid = "u1",
+            killsAwarded = 8,
+            placementPoints = 10,
+            totalPoints = 0
+        )
+        assertEquals(18, reg.computedTotalPoints())
+
+        val auditLog = BadgeAuditLogEntity(
+            id = "log1",
+            targetAuthUid = "u1",
+            targetUserId = "0000000001",
+            targetPlayerName = "FalcoHero",
+            action = BadgeActionType.GRANTED,
+            reason = "Official squad verified",
+            adminAuthUid = "admin1",
+            adminEmail = "admin@falco.gg"
+        )
+        assertEquals(BadgeActionType.GRANTED, auditLog.action)
+        assertEquals("admin@falco.gg", auditLog.adminEmail)
     }
 }
 

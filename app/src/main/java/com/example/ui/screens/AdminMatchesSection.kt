@@ -52,13 +52,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.BroadcastStatus
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
 import com.example.data.local.UserEntity
 import com.example.data.local.WalletTransactionEntity
 import com.example.data.repository.FlcoRepository
+import com.example.ui.theme.BroadcastLiveRed
+import com.example.ui.theme.BroadcastReadyCyan
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
@@ -85,11 +89,14 @@ internal fun AdminTournamentsTab(
     allUsers: List<UserEntity>,
     subTab: Int,
     onSubTabChange: (Int) -> Unit,
-    onUpdateRoomAndStatus: (String, String, String, String, String?, Long?) -> Unit,
+    onUpdateRoomAndStatus: (String, String, String, String, String?, Long?, Double?, String?, String?) -> Unit,
     onDeleteTournament: (TournamentEntity) -> Unit,
     onAwardPrize: (String, String, String) -> Unit,
+    onReviewTeamIdentity: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onUpdateTeamBroadcastScore: (String, String, String) -> Unit = { _, _, _ -> },
     onAdjustWallet: (String, String, String, Boolean, String) -> Unit,
-    onSetPlayerBanStatus: (String, String, Boolean, String) -> Unit
+    onSetPlayerBanStatus: (String, String, Boolean, String) -> Unit,
+    showSegmentedHeader: Boolean = true
 ) {
     var statusFilter by rememberSaveable { mutableIntStateOf(0) } // 0=All, 1=Live, 2=Upcoming, 3=Completed
     var roomTarget by remember { mutableStateOf<TournamentEntity?>(null) }
@@ -111,15 +118,17 @@ internal fun AdminTournamentsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            AdminSegmentedBar(
-                items = listOf(
-                    AdminSegmentItem("Matches", tournaments.size, EmberOrangeBright),
-                    AdminSegmentItem("Winner Lookup", null, CyberGold)
-                ),
-                selectedIndex = subTab,
-                onSelect = onSubTabChange
-            )
+        if (showSegmentedHeader) {
+            item {
+                AdminSegmentedBar(
+                    items = listOf(
+                        AdminSegmentItem("Matches", tournaments.size, EmberOrangeBright),
+                        AdminSegmentItem("Winner Lookup", null, CyberGold)
+                    ),
+                    selectedIndex = subTab,
+                    onSelect = onSubTabChange
+                )
+            }
         }
 
         if (subTab == 1) {
@@ -225,6 +234,19 @@ internal fun AdminTournamentsTab(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary
                                     )
+                                    if (tournament.broadcastStatus != BroadcastStatus.OFFLINE) {
+                                        val bColor = if (tournament.broadcastStatus == BroadcastStatus.LIVE) {
+                                            BroadcastLiveRed
+                                        } else {
+                                            BroadcastReadyCyan
+                                        }
+                                        Text(
+                                            text = "Broadcast: ${tournament.broadcastStatus}" +
+                                                if (tournament.liveStreamUrl.isNotBlank()) " • URL Linked" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = bColor
+                                        )
+                                    }
                                 }
                                 StatusBadge(status = tournament.status)
                             }
@@ -305,8 +327,18 @@ internal fun AdminTournamentsTab(
         EditRoomStatusDialog(
             tournament = tournament,
             onDismiss = { roomTarget = null },
-            onSave = { roomId, roomPass, status, newTimeText, newStartMs ->
-                onUpdateRoomAndStatus(tournament.id, roomId, roomPass, status, newTimeText, newStartMs)
+            onSave = { roomId, roomPass, status, newTimeText, newStartMs, newFee, streamUrl, bStatus ->
+                onUpdateRoomAndStatus(
+                    tournament.id,
+                    roomId,
+                    roomPass,
+                    status,
+                    newTimeText,
+                    newStartMs,
+                    newFee,
+                    streamUrl,
+                    bStatus
+                )
                 roomTarget = null
             }
         )
@@ -321,7 +353,9 @@ internal fun AdminTournamentsTab(
             users = allUsers,
             onDismiss = { playersTarget = null },
             onAwardPrize = onAwardPrize,
-            onSetPlayerBanStatus = onSetPlayerBanStatus
+            onSetPlayerBanStatus = onSetPlayerBanStatus,
+            onReviewTeam = onReviewTeamIdentity,
+            onUpdateTeamScore = onUpdateTeamBroadcastScore
         )
     }
 
@@ -626,10 +660,14 @@ internal fun RoomSerialWinnerLookupCard(
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Surface(
                                             color = CyberGoldContainer,
                                             shape = RoundedCornerShape(6.dp),
@@ -645,17 +683,25 @@ internal fun RoomSerialWinnerLookupCard(
                                             )
                                         }
                                         Text(
-                                            text = squadLabel,
+                                            text = if (reg.teamShortName.isNotBlank()) {
+                                                "[${reg.teamShortName}] $squadLabel"
+                                            } else squadLabel,
                                             fontFamily = JetBrainsMonoFontFamily,
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = CyberGold
+                                            color = CyberGold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                     }
                                     Text(
-                                        text = "${tour?.mode ?: "-"}",
+                                        text = reg.teamFullName.ifBlank { tour?.mode ?: "-" },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CyanTactical
+                                        color = CyanTactical,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(0.8f, fill = false)
                                     )
                                 }
 
@@ -711,7 +757,7 @@ internal fun RoomSerialWinnerLookupCard(
                                         onClick = { onAwardPrizeRequest(reg) },
                                         colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald, contentColor = InkDark),
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).height(44.dp)
+                                        modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
                                         Text("Award Prize")
                                     }
@@ -720,7 +766,7 @@ internal fun RoomSerialWinnerLookupCard(
                                             onClick = { onPayAppIdRequest(leaderAccount) },
                                             border = BorderStroke(1.dp, CyberGold),
                                             shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.weight(1f).height(44.dp)
+                                            modifier = Modifier.weight(1f).height(48.dp)
                                         ) {
                                             Text("Pay App ID", color = CyberGold)
                                         }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
@@ -97,6 +100,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -104,6 +108,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -129,6 +134,15 @@ import com.example.ui.theme.EmberOrangeContainer
 import com.example.ui.theme.FalcoCardObsidian
 import com.example.ui.theme.FalcoCrimson
 import com.example.ui.theme.FalcoCrimsonGlow
+import com.example.ui.theme.HomeBellBg
+import com.example.ui.theme.HomeBellInk
+import com.example.ui.theme.HomeBorderSoft
+import com.example.ui.theme.HomeCanvasBg
+import com.example.ui.theme.HomeInkPrimary
+import com.example.ui.theme.HomeInkSecondary
+import com.example.ui.theme.HomeSurfaceWhite
+import com.example.ui.theme.HomeWalletBg
+import com.example.ui.theme.HomeWalletInk
 import com.example.ui.theme.InkDark
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NeonEmerald
@@ -152,10 +166,179 @@ import kotlinx.coroutines.delay
 fun FalcoEsportsTopBar(
     user: UserEntity,
     alertCount: Int,
+    isLightShowcase: Boolean = false,
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
     onWalletClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
+    if (isLightShowcase) {
+        Surface(
+            color = HomeCanvasBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onSettingsClick)
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SportsEsports,
+                        contentDescription = stringResource(R.string.app_name),
+                        tint = HomeInkPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Play",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HomeInkPrimary,
+                        maxLines = 1
+                    )
+                }
+
+                Surface(
+                    color = HomeSurfaceWhite,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, HomeBorderSoft),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search matches",
+                            tint = HomeInkSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Search...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HomeInkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = HomeInkPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                cursorBrush = SolidColor(HomeBellInk),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_search_input")
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = HomeInkSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSearchQueryChange("") }
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = HomeWalletBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, HomeWalletInk.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onWalletClick)
+                        .testTag("topbar_wallet_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountBalanceWallet,
+                            contentDescription = "Open Wallet",
+                            tint = HomeWalletInk,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "৳${formatAmount(user.walletBalance)}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            color = HomeWalletInk,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    color = HomeBellBg,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNotificationsClick)
+                        .testTag("topbar_notifications_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        BadgedBox(
+                            badge = {
+                                if (alertCount > 0) {
+                                    Badge(
+                                        containerColor = FalcoCrimsonGlow,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text("$alertCount")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = "Notifications & Room Alerts",
+                                tint = HomeBellInk,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Surface(
         color = InkDark,
         modifier = Modifier.fillMaxWidth()
@@ -402,6 +585,7 @@ fun FalcoHomeDashboard(
     tournaments: List<TournamentEntity>,
     userRegistrations: List<RegistrationEntity>,
     promoBanners: List<PromoBannerEntity> = emptyList(),
+    searchQuery: String = "",
     onOpenTournaments: () -> Unit,
     onOpenLiveMatches: () -> Unit,
     onOpenMode: (String) -> Unit,
@@ -410,72 +594,58 @@ fun FalcoHomeDashboard(
     onOpenRules: () -> Unit,
     onOpenRankings: () -> Unit,
     onOpenRefer: () -> Unit,
-    onOpenFeaturedMatch: (TournamentEntity) -> Unit
+    onOpenFeaturedMatch: (TournamentEntity) -> Unit,
+    onSettingsClick: () -> Unit = {}
 ) {
-    val ongoingTournaments = remember(tournaments) {
-        tournaments.filter { it.status != TournamentStatus.COMPLETED }
+    val joinedIds = remember(userRegistrations) {
+        userRegistrations.map { it.tournamentId }.toSet()
     }
-    val liveCount = remember(ongoingTournaments) {
-        ongoingTournaments.count { it.status == TournamentStatus.LIVE }
+    val normalizedQuery = remember(searchQuery) { searchQuery.trim().lowercase() }
+    val ongoingTournaments = remember(tournaments, normalizedQuery) {
+        tournaments.filter { item ->
+            item.status != TournamentStatus.COMPLETED && (
+                normalizedQuery.isEmpty() ||
+                    item.title.lowercase().contains(normalizedQuery) ||
+                    item.mode.lowercase().contains(normalizedQuery) ||
+                    item.mapName.lowercase().contains(normalizedQuery)
+                )
+        }
     }
-    val featuredTournament = remember(ongoingTournaments) {
-        ongoingTournaments.firstOrNull { it.status == TournamentStatus.LIVE }
-            ?: ongoingTournaments.maxByOrNull { it.prizePool }
+    val liveMatches = remember(ongoingTournaments) {
+        ongoingTournaments.filter { it.status == TournamentStatus.LIVE }
     }
-    val featuredUserReg = remember(featuredTournament, userRegistrations) {
-        featuredTournament?.let { feat -> userRegistrations.firstOrNull { it.tournamentId == feat.id } }
+    val upcomingMatches = remember(ongoingTournaments) {
+        ongoingTournaments
+            .filter { it.status == TournamentStatus.UPCOMING }
+            .sortedWith(
+                compareBy<TournamentEntity> { it.matchStartEpochMs.takeIf { ts -> ts > 0L } ?: Long.MAX_VALUE }
+                    .thenByDescending { it.prizePool }
+            )
+    }
+    val noticeText = remember(liveMatches.size, upcomingMatches.size, user.referralCode) {
+        when {
+            liveMatches.isNotEmpty() ->
+                "${liveMatches.size} Live Room active now • ${upcomingMatches.size} upcoming matches • Refer code ${user.referralCode.ifBlank { "FLCO" }} for 1% lifetime bonus!"
+            upcomingMatches.isNotEmpty() ->
+                "${upcomingMatches.size} upcoming matches open • Instant Room ID before match start • Refer & Earn 1% lifetime bonus!"
+            else ->
+                "Welcome to FLCO Tournament • Instant Room ID & 1% Lifetime Referral Bonus!"
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg)
+            .background(HomeCanvasBg)
     ) {
-        // Subtle Crimson Atmospheric Backdrop
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF120205),
-                        ObsidianBg,
-                        Color(0xFF0E0204)
-                    )
-                )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        FalcoCrimson.copy(alpha = 0.22f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.85f, size.height * 0.16f),
-                    radius = size.width * 0.72f
-                ),
-                center = Offset(size.width * 0.85f, size.height * 0.16f),
-                radius = size.width * 0.72f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        FalcoCrimson.copy(alpha = 0.18f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.2f, size.height * 0.68f),
-                    radius = size.width * 0.65f
-                ),
-                center = Offset(size.width * 0.2f, size.height * 0.68f),
-                radius = size.width * 0.65f
-            )
-        }
-
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Featured Hero Banner Carousel + Dots
             item {
-                FalcoHeroBannerCarousel(
+                FalcoShowcaseHeroCard(
+                    user = user,
                     promoBanners = promoBanners,
                     onBannerAction = { actionKey ->
                         when (actionKey) {
@@ -484,228 +654,74 @@ fun FalcoHomeDashboard(
                             "payments" -> onOpenPayments()
                             else -> onOpenTournaments()
                         }
-                    }
+                    },
+                    onOpenMode = onOpenMode,
+                    onOpenWallet = onOpenPayments,
+                    onSettingsClick = onSettingsClick
                 )
             }
 
-            // 2. 3x2 Glowing Crimson Quick Action Tile Grid
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FalcoActionGridTile(
-                            icon = Icons.Default.EmojiEvents,
-                            label = "Tournaments",
-                            badgeText = if (ongoingTournaments.isNotEmpty()) "${ongoingTournaments.size}" else null,
-                            badgeColor = CyberGold,
-                            badgeTextColor = InkDark,
-                            onClick = onOpenTournaments,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_tournaments")
-                        )
-                        FalcoActionGridTile(
-                            icon = Icons.Default.PlayArrow,
-                            label = "Live Now",
-                            badgeText = if (liveCount > 0) "LIVE" else "NOW",
-                            badgeColor = FalcoCrimsonGlow,
-                            badgeTextColor = TextPrimary,
-                            onClick = onOpenLiveMatches,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_live")
-                        )
-                        FalcoActionGridTile(
-                            icon = Icons.Default.Groups,
-                            label = "Teams",
-                            badgeText = if (userRegistrations.isNotEmpty()) "${userRegistrations.size}" else null,
-                            badgeColor = NeonEmerald,
-                            badgeTextColor = InkDark,
-                            onClick = onOpenTeams,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_teams")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FalcoActionGridTile(
-                            icon = Icons.Default.AccountBalanceWallet,
-                            label = "Payments",
-                            badgeText = null,
-                            badgeColor = CyberGold,
-                            badgeTextColor = InkDark,
-                            onClick = onOpenPayments,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_payments")
-                        )
-                        FalcoActionGridTile(
-                            icon = Icons.Default.Description,
-                            label = "Rules",
-                            badgeText = null,
-                            badgeColor = CyberGold,
-                            badgeTextColor = InkDark,
-                            onClick = onOpenRules,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_rules")
-                        )
-                        FalcoActionGridTile(
-                            icon = Icons.Default.BarChart,
-                            label = "Rankings",
-                            badgeText = null,
-                            badgeColor = CyberGold,
-                            badgeTextColor = InkDark,
-                            onClick = onOpenRankings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tile_rankings")
-                        )
-                    }
-                }
+                FalcoAnnouncementStrip(
+                    noticeText = noticeText,
+                    onClick = onOpenTournaments
+                )
             }
 
-            // 3. Featured Live Cup Banner Card
             item {
-                FalcoFeaturedCupCard(
-                    featuredTournament = featuredTournament,
-                    isUserJoined = featuredUserReg != null,
-                    onClick = {
-                        if (featuredTournament != null) {
-                            onOpenFeaturedMatch(featuredTournament)
+                FalcoLiveMatchesHeader(
+                    liveCount = liveMatches.size,
+                    onViewAllLive = onOpenLiveMatches
+                )
+            }
+
+            if (liveMatches.isEmpty()) {
+                item {
+                    FalcoEmptyMatchesStateCard(
+                        title = if (normalizedQuery.isNotEmpty()) {
+                            "No live matches for \"$searchQuery\""
                         } else {
-                            onOpenTournaments()
-                        }
-                    }
+                            "No live room running right now"
+                        },
+                        subtitle = "Check upcoming matches below or browse all modes",
+                        ctaLabel = "Browse",
+                        onAction = onOpenTournaments
+                    )
+                }
+            } else {
+                items(liveMatches, key = { "live_${it.id}" }) { match ->
+                    FalcoLiveMatchRowCard(
+                        tournament = match,
+                        isUserJoined = match.id in joinedIds,
+                        onViewClick = { onOpenFeaturedMatch(match) }
+                    )
+                }
+            }
+
+            item {
+                FalcoUpcomingMatchesSection(
+                    upcomingMatches = upcomingMatches,
+                    joinedTournamentIds = joinedIds,
+                    searchQuery = searchQuery,
+                    onViewAllUpcoming = onOpenTournaments,
+                    onMatchClick = onOpenFeaturedMatch
                 )
             }
 
-            // 4. Quick Player Status + Game Modes Carousel below the fold
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(16.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(FalcoCrimsonGlow)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "ARENA GAME MODES",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp,
-                                color = TextPrimary
-                            )
-                        }
-                        TextButton(
-                            onClick = onOpenTournaments,
-                            modifier = Modifier.testTag("home_view_all_modes")
-                        ) {
-                            Text(
-                                text = "All (${ongoingTournaments.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CyberGold
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = CyberGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ArenaModeCatalog.modes.forEach { category ->
-                            val count = ongoingTournaments.count {
-                                ArenaModeCatalog.matchesCategory(it, category.key)
-                            }
-                            HomeModeQuickCard(
-                                category = category,
-                                availableCount = count,
-                                onClick = { onOpenMode(category.key) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 5. Discreet Player & Referral Strip
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = FalcoCardObsidian),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, SlateOutline.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenRefer)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Surface(
-                                color = CyberGoldContainer,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CardGiftcard,
-                                    contentDescription = "Refer & Earn",
-                                    tint = CyberGold,
-                                    modifier = Modifier
-                                        .padding(8.dp)
-                                        .size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Welcome, ${user.playerName}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Refer Code ${user.referralCode.ifBlank { "FLCO" }} • Earn 1% Lifetime Bonus",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyberGold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open Refer & Earn",
-                            tint = TextSecondary
-                        )
-                    }
-                }
+                FalcoQuickArenaToolsSection(
+                    user = user,
+                    ongoingCount = ongoingTournaments.size,
+                    liveCount = liveMatches.size,
+                    joinedCount = userRegistrations.size,
+                    onOpenTournaments = onOpenTournaments,
+                    onOpenLiveMatches = onOpenLiveMatches,
+                    onOpenTeams = onOpenTeams,
+                    onOpenPayments = onOpenPayments,
+                    onOpenRules = onOpenRules,
+                    onOpenRankings = onOpenRankings,
+                    onOpenRefer = onOpenRefer
+                )
             }
 
             item { Spacer(modifier = Modifier.height(6.dp)) }
@@ -1306,9 +1322,9 @@ data class FalcoNavDestination(
 )
 
 private val falcoBottomDestinations = listOf(
-    FalcoNavDestination(0, "Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
-    FalcoNavDestination(1, "Schedule", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_schedule"),
-    FalcoNavDestination(2, "Media", Icons.Filled.PlayArrow, Icons.Outlined.PlayArrow, "nav_media"),
+    FalcoNavDestination(0, "Play", Icons.Filled.SportsEsports, Icons.Outlined.Home, "nav_home"),
+    FalcoNavDestination(1, "Matches", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_schedule"),
+    FalcoNavDestination(2, "Hub", Icons.Filled.PlayArrow, Icons.Outlined.PlayArrow, "nav_media"),
     FalcoNavDestination(3, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile"),
     FalcoNavDestination(4, "Support", Icons.Filled.HeadsetMic, Icons.Outlined.HeadsetMic, "nav_support")
 )
@@ -1317,8 +1333,71 @@ private val falcoBottomDestinations = listOf(
 fun FalcoBottomNavBar(
     selectedTab: Int,
     hasActiveSubScreen: Boolean,
+    isLightShowcase: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
+    if (isLightShowcase) {
+        Surface(
+            color = HomeSurfaceWhite,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            border = BorderStroke(1.dp, HomeBorderSoft),
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(64.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                falcoBottomDestinations.forEach { dest ->
+                    val selected = !hasActiveSubScreen && selectedTab == dest.index
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .minimumInteractiveComponentSize()
+                            .clickable { onSelectTab(dest.index) }
+                            .testTag(dest.testTag),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) HomeBellBg else Color.Transparent)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                    contentDescription = dest.label,
+                                    tint = if (selected) HomeBellInk else HomeInkSecondary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = dest.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) HomeBellInk else HomeInkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Surface(
         color = InkDark,
         modifier = Modifier.fillMaxWidth()

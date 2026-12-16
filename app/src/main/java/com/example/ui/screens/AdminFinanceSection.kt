@@ -84,12 +84,22 @@ internal fun AdminWalletRequestsTab(
     onReject: (String) -> Unit,
     onSavePaymentNumbers: (String, String, String, String) -> Unit,
     onAddPaymentToken: (String, String, String, String) -> Unit,
-    onDeletePaymentToken: (VerifiedPaymentTokenEntity) -> Unit
+    onDeletePaymentToken: (VerifiedPaymentTokenEntity) -> Unit,
+    showSegmentedHeader: Boolean = true,
+    lockedTypeFilter: String? = null
 ) {
-    var queueFilter by rememberSaveable { mutableIntStateOf(0) } // 0=Pending, 1=All, 2=Deposits, 3=Withdraws
+    var queueFilter by rememberSaveable(lockedTypeFilter) {
+        mutableIntStateOf(if (lockedTypeFilter == null) 1 else 0)
+    } // 0=Pending, 1=All, 2=Deposits, 3=Withdraws
 
-    val requests = remember(transactions) {
-        transactions.filter { it.type == TransactionType.DEPOSIT || it.type == TransactionType.WITHDRAW }
+    val requests = remember(transactions, lockedTypeFilter) {
+        transactions.filter { tx ->
+            when (lockedTypeFilter) {
+                TransactionType.DEPOSIT -> tx.type == TransactionType.DEPOSIT
+                TransactionType.WITHDRAW -> tx.type == TransactionType.WITHDRAW
+                else -> tx.type == TransactionType.DEPOSIT || tx.type == TransactionType.WITHDRAW
+            }
+        }
     }
     val pendingQueueCount = remember(requests) {
         requests.count { it.status == TransactionStatus.PENDING }
@@ -98,12 +108,17 @@ internal fun AdminWalletRequestsTab(
         paymentTokens.count { !it.isClaimed }
     }
 
-    val filteredRequests = remember(requests, queueFilter) {
-        when (queueFilter) {
-            0 -> requests.filter { it.status == TransactionStatus.PENDING }
-            2 -> requests.filter { it.type == TransactionType.DEPOSIT }
-            3 -> requests.filter { it.type == TransactionType.WITHDRAW }
-            else -> requests
+    val filteredRequests = remember(requests, queueFilter, lockedTypeFilter) {
+        if (lockedTypeFilter != null) {
+            if (queueFilter == 0) requests.filter { it.status == TransactionStatus.PENDING }
+            else requests
+        } else {
+            when (queueFilter) {
+                0 -> requests.filter { it.status == TransactionStatus.PENDING }
+                2 -> requests.filter { it.type == TransactionType.DEPOSIT }
+                3 -> requests.filter { it.type == TransactionType.WITHDRAW }
+                else -> requests
+            }
         }
     }
 
@@ -140,16 +155,18 @@ internal fun AdminWalletRequestsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            AdminSegmentedBar(
-                items = listOf(
-                    AdminSegmentItem("Queue", pendingQueueCount, EmberOrangeBright),
-                    AdminSegmentItem("Auto-TrxID", readyTokensCount, CyanTactical),
-                    AdminSegmentItem("Numbers", null, CyberGold)
-                ),
-                selectedIndex = subTab,
-                onSelect = onSubTabChange
-            )
+        if (showSegmentedHeader) {
+            item {
+                AdminSegmentedBar(
+                    items = listOf(
+                        AdminSegmentItem("Queue", pendingQueueCount, EmberOrangeBright),
+                        AdminSegmentItem("Auto-TrxID", readyTokensCount, CyanTactical),
+                        AdminSegmentItem("Numbers", null, CyberGold)
+                    ),
+                    selectedIndex = subTab,
+                    onSelect = onSubTabChange
+                )
+            }
         }
 
         when (subTab) {
@@ -446,10 +463,20 @@ internal fun AdminWalletRequestsTab(
 
             else -> {
                 item {
+                    val queueTitle = when (lockedTypeFilter) {
+                        TransactionType.DEPOSIT -> "Deposit Requests Queue"
+                        TransactionType.WITHDRAW -> "Withdrawal Requests Queue"
+                        else -> "All Wallet Transactions"
+                    }
+                    val queueSubtitle = when (lockedTypeFilter) {
+                        TransactionType.DEPOSIT -> "Matched TrxIDs auto-credit instantly. Review remaining player bKash/Nagad/Rocket deposits here."
+                        TransactionType.WITHDRAW -> "Approve or reject player cash-out withdrawal requests with payout details."
+                        else -> "Complete history and live queue of all player deposits and withdrawals."
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Deposit & Withdraw Queue", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                        Text(queueTitle, style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                         Text(
-                            "Matched TrxIDs auto-approve instantly. Unmatched requests appear here for manual review.",
+                            queueSubtitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -466,21 +493,31 @@ internal fun AdminWalletRequestsTab(
                             FilterChip(
                                 selected = queueFilter == 1,
                                 onClick = { queueFilter = 1 },
-                                label = { Text("All (${requests.size})") },
+                                label = {
+                                    Text(
+                                        when (lockedTypeFilter) {
+                                            TransactionType.DEPOSIT -> "All Deposits (${requests.size})"
+                                            TransactionType.WITHDRAW -> "All Withdrawals (${requests.size})"
+                                            else -> "All (${requests.size})"
+                                        }
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmberOrange, selectedLabelColor = TextPrimary)
                             )
-                            FilterChip(
-                                selected = queueFilter == 2,
-                                onClick = { queueFilter = 2 },
-                                label = { Text("Deposits") },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = NeonEmerald, selectedLabelColor = InkDark)
-                            )
-                            FilterChip(
-                                selected = queueFilter == 3,
-                                onClick = { queueFilter = 3 },
-                                label = { Text("Withdraws") },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyberGold, selectedLabelColor = InkDark)
-                            )
+                            if (lockedTypeFilter == null) {
+                                FilterChip(
+                                    selected = queueFilter == 2,
+                                    onClick = { queueFilter = 2 },
+                                    label = { Text("Deposits") },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = NeonEmerald, selectedLabelColor = InkDark)
+                                )
+                                FilterChip(
+                                    selected = queueFilter == 3,
+                                    onClick = { queueFilter = 3 },
+                                    label = { Text("Withdraws") },
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyberGold, selectedLabelColor = InkDark)
+                                )
+                            }
                         }
                     }
                 }
@@ -488,11 +525,19 @@ internal fun AdminWalletRequestsTab(
                 if (filteredRequests.isEmpty()) {
                     item {
                         EmptyArenaCard(
-                            title = if (queueFilter == 0) "No Pending Requests" else "No Wallet Requests",
-                            subtitle = if (queueFilter == 0) {
-                                "All deposit and withdraw requests have been reviewed. Tap All to view history."
+                            title = if (queueFilter == 0) {
+                                when (lockedTypeFilter) {
+                                    TransactionType.DEPOSIT -> "No Pending Deposits"
+                                    TransactionType.WITHDRAW -> "No Pending Withdrawals"
+                                    else -> "No Pending Requests"
+                                }
                             } else {
-                                "User deposit and withdrawal submissions will appear here."
+                                "No Transactions Found"
+                            },
+                            subtitle = if (queueFilter == 0) {
+                                "All pending submissions in this section have been reviewed."
+                            } else {
+                                "Player wallet submissions will appear here automatically."
                             }
                         )
                     }

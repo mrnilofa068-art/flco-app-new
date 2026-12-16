@@ -253,8 +253,24 @@ fun GameJoinedSuccessDialog(
                         textAlign = TextAlign.Center
                     )
 
+                    if (registration.teamShortName.isNotBlank() || registration.teamFullName.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = Color(0xFFFFF8E1),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "[${registration.teamShortName}] ${registration.teamFullName}".trim(),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
                     if (registration.slotNumber > 0) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Surface(
                             color = Color(0xFFE0F2F1),
                             shape = RoundedCornerShape(10.dp)

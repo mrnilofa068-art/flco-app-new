@@ -19,6 +19,7 @@ data class UserEntity(
     val walletBalance: Double = 0.0,
     val totalWon: Double = 0.0,
     val matchesPlayed: Int = 0,
+    val totalKills: Int = 0,
     val referralCode: String = "",
     val referredByAuthUid: String = "",
     val referredByUserId: String = "",
@@ -31,6 +32,10 @@ data class UserEntity(
     val banned: Boolean = false,
     val banReason: String = "",
     val bannedAt: Timestamp? = null,
+    val profileImageBase64: String = "",
+    val proBadgeEnabled: Boolean = false,
+    val proBadgeGrantedBy: String = "",
+    val proBadgeGrantedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -58,8 +63,37 @@ data class LeaderboardEntryEntity(
     val matchesPlayed: Int = 0,
     val totalWon: Double = 0.0,
     val monthlyWon: Double = 0.0,
+    val totalKills: Int = 0,
+    val profileImageBase64: String = "",
+    val proBadgeEnabled: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+data class PlayerPublicAppearance(
+    val authUid: String = "",
+    val playerName: String = "",
+    val profileImageBase64: String = "",
+    val proBadgeEnabled: Boolean = false
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BadgeAuditLogEntity(
+    @DocumentId val id: String = "",
+    val targetAuthUid: String = "",
+    val targetUserId: String = "",
+    val targetPlayerName: String = "",
+    val action: String = BadgeActionType.GRANTED,
+    val reason: String = "",
+    val adminAuthUid: String = "",
+    val adminEmail: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    @get:Exclude
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: System.currentTimeMillis()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -104,6 +138,8 @@ data class TournamentEntity(
     val roomId: String = "",
     val roomPassword: String = "",
     val rulesSummary: String = "",
+    val liveStreamUrl: String = "",
+    val broadcastStatus: String = BroadcastStatus.OFFLINE,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -132,6 +168,14 @@ data class RegistrationEntity(
     val entryFeePaid: Double = 0.0,
     val killsAwarded: Int = 0,
     val prizeWon: Double = 0.0,
+    val teamId: String = "",
+    val teamShortName: String = "",
+    val teamFullName: String = "",
+    val teamLogoUrl: String = "",
+    val teamApprovalStatus: String = TeamApprovalStatus.NONE,
+    val placementPoints: Int = 0,
+    val totalPoints: Int = 0,
+    val teamRanking: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -166,7 +210,47 @@ data class RegistrationEntity(
         val extraUids = teammateUids.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         return (listOf(ffUid.trim()) + extraUids).filter { it.isNotEmpty() }
     }
+
+    @Exclude
+    fun computedTotalPoints(): Int = if (totalPoints > 0) totalPoints else (killsAwarded + placementPoints)
 }
+
+@Keep
+data class BroadcastPlayerSnapshot(
+    val playerName: String,
+    val ffUid: String,
+    val profileImageAvailable: Boolean,
+    val proBadgeEnabled: Boolean
+)
+
+@Keep
+data class BroadcastTeamSnapshot(
+    val teamId: String,
+    val slotNumber: Int,
+    val teamShortName: String,
+    val teamFullName: String,
+    val teamLogoUrl: String,
+    val teamApprovalStatus: String,
+    val killPoints: Int,
+    val placementPoints: Int,
+    val totalPoints: Int,
+    val teamRanking: Int,
+    val players: List<BroadcastPlayerSnapshot>
+)
+
+@Keep
+data class BroadcastMatchSnapshot(
+    val matchId: String,
+    val tournamentId: String,
+    val roomSerialNumber: Int,
+    val title: String,
+    val mode: String,
+    val mapName: String,
+    val matchStatus: String,
+    val liveStreamUrl: String,
+    val broadcastStatus: String,
+    val teams: List<BroadcastTeamSnapshot>
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -244,6 +328,25 @@ object TournamentStatus {
     const val UPCOMING = "UPCOMING"
     const val LIVE = "LIVE"
     const val COMPLETED = "COMPLETED"
+}
+
+object BroadcastStatus {
+    const val OFFLINE = "OFFLINE"
+    const val READY = "READY"
+    const val LIVE = "LIVE"
+    const val ENDED = "ENDED"
+}
+
+object TeamApprovalStatus {
+    const val NONE = "NONE"
+    const val PENDING = "PENDING"
+    const val APPROVED = "APPROVED"
+    const val REJECTED = "REJECTED"
+}
+
+object BadgeActionType {
+    const val GRANTED = "GRANTED"
+    const val REVOKED = "REVOKED"
 }
 
 object TransactionType {

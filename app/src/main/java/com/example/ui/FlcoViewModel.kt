@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AdminConfig
 import com.example.data.local.AppSettings
+import com.example.data.local.BadgeAuditLogEntity
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PaymentNumbers
 import com.example.data.local.PlayerDirectoryEntry
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -215,6 +218,50 @@ class FlcoViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AdminConfig())
 
+    val badgeAuditLogs: StateFlow<List<BadgeAuditLogEntity>> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observeBadgeAuditLogsForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(emptyList())
+                }
+            } else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val playerAppearancesByUid: StateFlow<Map<String, PlayerPublicAppearance>> = combine(
+        leaderboardEntries,
+        currentUser,
+        allUsers
+    ) { leaderboard, me, adminUsers ->
+        val map = LinkedHashMap<String, PlayerPublicAppearance>()
+        leaderboard.forEach { entry ->
+            map[entry.authUid] = PlayerPublicAppearance(
+                authUid = entry.authUid,
+                playerName = entry.playerName,
+                profileImageBase64 = entry.profileImageBase64,
+                proBadgeEnabled = entry.proBadgeEnabled
+            )
+        }
+        adminUsers.forEach { user ->
+            map[user.authUid] = PlayerPublicAppearance(
+                authUid = user.authUid,
+                playerName = user.playerName,
+                profileImageBase64 = user.profileImageBase64,
+                proBadgeEnabled = user.proBadgeEnabled
+            )
+        }
+        if (me != null) {
+            map[me.authUid] = PlayerPublicAppearance(
+                authUid = me.authUid,
+                playerName = me.playerName,
+                profileImageBase64 = me.profileImageBase64,
+                proBadgeEnabled = me.proBadgeEnabled
+            )
+        }
+        map
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     fun ensurePlayerProfile(firebaseUser: FirebaseUser) {
         viewModelScope.launch {
             _isProfileInitializing.value = true
@@ -327,13 +374,36 @@ class FlcoViewModel(
         }
     }
 
+    fun updatePlayerAvatar(imageBase64: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.updatePlayerAvatar(imageBase64)
+                    .onSuccess {
+                        emitSuccess(if (imageBase64.isBlank()) "Profile picture removed." else "Profile picture saved!")
+                        onSuccess()
+                    }
+                    .onFailure { emitError(it.message ?: "Could not save profile picture.") }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun removePlayerAvatar(onSuccess: () -> Unit = {}) {
+        updatePlayerAvatar("", onSuccess)
+    }
+
     fun joinTournament(
         tournamentId: String,
         inGameName: String,
         ffUid: String,
         teamSize: Int = 1,
         teammateUids: List<String> = emptyList(),
-        teammateNames: List<String> = emptyList()
+        teammateNames: List<String> = emptyList(),
+        teamShortName: String = "",
+        teamFullName: String = "",
+        teamLogoUrl: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -343,12 +413,19 @@ class FlcoViewModel(
                 ffUid = ffUid,
                 teamSize = teamSize,
                 teammateUids = teammateUids,
-                teammateNames = teammateNames
+                teammateNames = teammateNames,
+                teamShortName = teamShortName,
+                teamFullName = teamFullName,
+                teamLogoUrl = teamLogoUrl
             )
             _isBusy.value = false
             res.onSuccess { reg ->
                 _joinSuccessRegistration.value = reg
-                val teamText = if (reg.teamSize > 1) " (${reg.teamSize} Players)" else ""
+                val teamText = if (reg.teamShortName.isNotBlank()) {
+                    " [${reg.teamShortName}]"
+                } else if (reg.teamSize > 1) {
+                    " (${reg.teamSize} Players)"
+                } else ""
                 emitSuccess("Joined match! Your Slot #${reg.slotNumber}$teamText")
             }.onFailure { err ->
                 emitError(err.message ?: "Could not join tournament.")
@@ -361,7 +438,8 @@ class FlcoViewModel(
         inGameName: String,
         ffUid: String,
         teammateUids: List<String> = emptyList(),
-        teammateNames: List<String> = emptyList()
+        teammateNames: List<String> = emptyList(),
+        teamLogoUrl: String? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -370,7 +448,8 @@ class FlcoViewModel(
                 inGameName = inGameName,
                 ffUid = ffUid,
                 teammateUids = teammateUids,
-                teammateNames = teammateNames
+                teammateNames = teammateNames,
+                teamLogoUrl = teamLogoUrl
             )
             _isBusy.value = false
             res.onSuccess {
@@ -642,7 +721,10 @@ class FlcoViewModel(
         roomPassword: String,
         status: String,
         matchTimeText: String? = null,
-        matchStartEpochMs: Long? = null
+        matchStartEpochMs: Long? = null,
+        entryFee: Double? = null,
+        liveStreamUrl: String? = null,
+        broadcastStatus: String? = null
     ) {
         viewModelScope.launch {
             repository.updateTournamentRoomAndStatus(
@@ -651,10 +733,99 @@ class FlcoViewModel(
                 roomPassword = roomPassword,
                 status = status,
                 matchTimeText = matchTimeText,
-                matchStartEpochMs = matchStartEpochMs
+                matchStartEpochMs = matchStartEpochMs,
+                entryFee = entryFee,
+                liveStreamUrl = liveStreamUrl,
+                broadcastStatus = broadcastStatus
             )
-                .onSuccess { emitSuccess("Match room & status synced live") }
+                .onSuccess { emitSuccess("Match room & settings synced live") }
                 .onFailure { emitError(it.message ?: "Update failed.") }
+        }
+    }
+
+    fun adminReviewTeamIdentity(
+        registrationId: String,
+        teamShortName: String,
+        teamFullName: String,
+        teamLogoUrl: String,
+        approvalStatus: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.adminReviewTeamIdentity(
+                    registrationId = registrationId,
+                    teamShortName = teamShortName,
+                    teamFullName = teamFullName,
+                    teamLogoUrl = teamLogoUrl,
+                    approvalStatus = approvalStatus
+                )
+                    .onSuccess {
+                        emitSuccess("Team identity updated (${approvalStatus.lowercase()})!")
+                        onSuccess()
+                    }
+                    .onFailure { emitError(it.message ?: "Could not update team identity.") }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun adminUpdateTeamBroadcastScore(
+        registrationId: String,
+        placementPointsText: String,
+        teamRankingText: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val placement = placementPointsText.toIntOrNull()
+        val ranking = teamRankingText.toIntOrNull()
+        if (placement == null || placement < 0) {
+            emitError("Enter valid placement points (0 or more).")
+            return
+        }
+        if (ranking == null || ranking !in 0..100) {
+            emitError("Enter valid team ranking (0–100).")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.adminUpdateTeamBroadcastScore(registrationId, placement, ranking)
+                    .onSuccess {
+                        emitSuccess("Team placement & ranking points saved!")
+                        onSuccess()
+                    }
+                    .onFailure { emitError(it.message ?: "Could not save team score.") }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun adminSetProBadge(
+        targetAuthUid: String,
+        grantBadge: Boolean,
+        reason: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.adminSetProBadge(targetAuthUid, grantBadge, reason)
+                    .onSuccess { updated ->
+                        val msg = if (grantBadge) {
+                            "FALCO PRO badge granted to ${updated.playerName}!"
+                        } else {
+                            "FALCO PRO badge removed from ${updated.playerName}."
+                        }
+                        emitSuccess(msg)
+                        onSuccess()
+                    }
+                    .onFailure { emitError(it.message ?: "Could not update PRO badge.") }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

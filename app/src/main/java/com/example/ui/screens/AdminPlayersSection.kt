@@ -64,6 +64,8 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.util.PlayerNameWithProBadge
+import com.example.util.PlayerProfileAvatar
 
 @Composable
 internal fun AdminUsersTab(
@@ -73,7 +75,8 @@ internal fun AdminUsersTab(
     onSubTabChange: (Int) -> Unit,
     onAdjustWallet: (String, String, String, Boolean, String) -> Unit,
     onSetPlayerBanStatus: (String, String, Boolean, String) -> Unit,
-    onBanByUserIdInput: (String, Boolean, String) -> Unit
+    onBanByUserIdInput: (String, Boolean, String) -> Unit,
+    showSegmentedHeader: Boolean = true
 ) {
     var walletTarget by remember { mutableStateOf<UserEntity?>(null) }
     var banTarget by remember { mutableStateOf<UserEntity?>(null) }
@@ -131,15 +134,17 @@ internal fun AdminUsersTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            AdminSegmentedBar(
-                items = listOf(
-                    AdminSegmentItem("Players", users.size, CyanTactical),
-                    AdminSegmentItem("Anti-Hack Ban", bannedCount, CrimsonAlert)
-                ),
-                selectedIndex = subTab,
-                onSelect = onSubTabChange
-            )
+        if (showSegmentedHeader) {
+            item {
+                AdminSegmentedBar(
+                    items = listOf(
+                        AdminSegmentItem("Players", users.size, CyanTactical),
+                        AdminSegmentItem("Anti-Hack Ban", bannedCount, CrimsonAlert)
+                    ),
+                    selectedIndex = subTab,
+                    onSelect = onSubTabChange
+                )
+            }
         }
 
         if (subTab == 1) {
@@ -348,48 +353,63 @@ internal fun AdminUsersTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "#${user.sequenceNumber} • ${user.userId}",
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = CyberGold
-                                        )
-                                        Surface(
-                                            color = if (user.banned) CrimsonContainer else NeonEmeraldContainer,
-                                            shape = RoundedCornerShape(6.dp)
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    PlayerProfileAvatar(
+                                        profileImageBase64 = user.profileImageBase64,
+                                        fallbackName = user.playerName,
+                                        size = 42.dp,
+                                        showProBadge = user.proBadgeEnabled,
+                                        badgeSize = 15.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = if (user.banned) "BANNED" else "ACTIVE",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = "#${user.sequenceNumber} • ${user.userId}",
+                                                fontFamily = JetBrainsMonoFontFamily,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (user.banned) CrimsonAlert else NeonEmerald,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                color = CyberGold
+                                            )
+                                            Surface(
+                                                color = if (user.banned) CrimsonContainer else NeonEmeraldContainer,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (user.banned) "BANNED" else "ACTIVE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (user.banned) CrimsonAlert else NeonEmerald,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        PlayerNameWithProBadge(
+                                            name = "${user.playerName} (FF: ${user.ffUid})",
+                                            proBadgeEnabled = user.proBadgeEnabled,
+                                            textStyle = MaterialTheme.typography.titleMedium,
+                                            textColor = TextPrimary,
+                                            badgeSize = 17.dp
+                                        )
+                                        if (user.email.isNotBlank()) {
+                                            Text(
+                                                text = user.email,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextSecondary
                                             )
                                         }
-                                    }
-                                    Text(
-                                        text = "${user.playerName} (FF UID: ${user.ffUid})",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = TextPrimary
-                                    )
-                                    if (user.email.isNotBlank()) {
-                                        Text(
-                                            text = user.email,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                    if (user.banned) {
-                                        Text(
-                                            text = "Reason: ${user.banReason.ifBlank { "Fair play violation" }}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = CrimsonAlert
-                                        )
+                                        if (user.banned) {
+                                            Text(
+                                                text = "Reason: ${user.banReason.ifBlank { "Fair play violation" }}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = CrimsonAlert
+                                            )
+                                        }
                                     }
                                 }
                                 Text(
@@ -405,7 +425,7 @@ internal fun AdminUsersTab(
                                     onClick = { walletTarget = user },
                                     colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f).height(46.dp)
+                                    modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
                                     Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -416,7 +436,7 @@ internal fun AdminUsersTab(
                                         onClick = { onSetPlayerBanStatus(user.authUid, user.userId, false, "") },
                                         colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald, contentColor = InkDark),
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).height(46.dp)
+                                        modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -427,7 +447,7 @@ internal fun AdminUsersTab(
                                         onClick = { banTarget = user },
                                         border = BorderStroke(1.dp, CrimsonAlert),
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).height(46.dp)
+                                        modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
                                         Icon(Icons.Default.Block, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))

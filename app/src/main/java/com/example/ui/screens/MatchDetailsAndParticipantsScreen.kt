@@ -70,10 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.BroadcastStatus
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
 import com.example.data.repository.FlcoRepository
+import com.example.ui.theme.BroadcastLiveRed
+import com.example.ui.theme.BroadcastReadyCyan
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanTactical
 import com.example.ui.theme.CyberGold
@@ -83,6 +87,9 @@ import com.example.ui.theme.InkDark
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.NeonEmeraldContainer
+import com.example.ui.theme.ProBadgeBlack
+import com.example.ui.theme.ProBadgeGold
+import com.example.ui.theme.ProBadgeGoldBright
 import com.example.util.observeTapSound
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateOutline
@@ -101,13 +108,14 @@ fun MatchDetailsDialog(
     tournament: TournamentEntity,
     userRegistration: RegistrationEntity? = null,
     registrations: List<RegistrationEntity> = emptyList(),
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance> = emptyMap(),
     currentUserAuthUid: String = "",
     onDismiss: () -> Unit,
     onJoinClick: () -> Unit = {},
     onViewRoomClick: (RegistrationEntity) -> Unit = {},
     onRefreshParticipants: () -> Unit = {},
     onViewRoster: () -> Unit = {},
-    onUpdateRoster: (String, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> }
+    onUpdateRoster: (String, String, List<String>, List<String>, String?) -> Unit = { _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -362,6 +370,41 @@ fun MatchDetailsDialog(
                                     Modifier.weight(1f)
                                 )
                             }
+                            if (tournament.broadcastStatus != BroadcastStatus.OFFLINE || tournament.liveStreamUrl.isNotBlank()) {
+                                val bAccent = if (tournament.broadcastStatus == BroadcastStatus.LIVE) {
+                                    BroadcastLiveRed
+                                } else {
+                                    BroadcastReadyCyan
+                                }
+                                Surface(
+                                    color = SlateSurfaceElevated,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, bAccent.copy(alpha = 0.6f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Broadcast Feed Prep: ${tournament.broadcastStatus}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = bAccent
+                                        )
+                                        if (tournament.liveStreamUrl.isNotBlank()) {
+                                            Text(
+                                                text = "Stream URL: ${tournament.liveStreamUrl}",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -546,6 +589,84 @@ fun MatchDetailsDialog(
                         }
                     }
 
+                    if (FlcoRepository.isProLegendMode(tournament.mode) &&
+                        sortedParticipants.any { it.teamShortName.isNotBlank() }
+                    ) {
+                        item(key = "pro_legend_scoreboard") {
+                            val scoreboardTeams = sortedParticipants.sortedWith(
+                                compareBy<RegistrationEntity> {
+                                    if (it.teamRanking > 0) it.teamRanking else Int.MAX_VALUE
+                                }.thenByDescending { it.computedTotalPoints() }
+                                    .thenBy { it.slotNumber }
+                            )
+                            Surface(
+                                color = SlateSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "PRO LEGEND SCOREBOARD",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CyberGold
+                                    )
+                                    scoreboardTeams.forEach { teamReg ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = if (teamReg.teamRanking > 0) "#${teamReg.teamRanking}" else "S${teamReg.slotNumber}",
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CyberGold
+                                                )
+                                                Surface(
+                                                    color = ProBadgeBlack,
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    border = BorderStroke(1.dp, ProBadgeGold)
+                                                ) {
+                                                    Text(
+                                                        text = teamReg.teamShortName.ifBlank { "T${teamReg.slotNumber}" },
+                                                        fontFamily = JetBrainsMonoFontFamily,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ProBadgeGoldBright,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = teamReg.teamFullName.ifBlank { teamReg.inGameName },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "${teamReg.killsAwarded}K • ${teamReg.placementPoints}P • ${teamReg.computedTotalPoints()}PTS",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = CyanTactical
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (sortedParticipants.isEmpty()) {
                         item(key = "participants_empty") {
                             Surface(
@@ -578,6 +699,7 @@ fun MatchDetailsDialog(
                                 isMySquad = isMySquad,
                                 modeLabel = tournament.mode,
                                 fallbackNumber = index + 1,
+                                playerAppearancesByUid = playerAppearancesByUid,
                                 canEditRoster = isMySquad && canEditRoster,
                                 showEditStatus = isMySquad,
                                 onEditRosterClick = { editRosterTarget = reg }
@@ -594,8 +716,8 @@ fun MatchDetailsDialog(
             tournament = tournament,
             registration = reg,
             onDismiss = { editRosterTarget = null },
-            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(ign, ffUid, mateUids, mateNames)
+            onSaveRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(ign, ffUid, mateUids, mateNames, logoUrl)
                 editRosterTarget = null
             }
         )

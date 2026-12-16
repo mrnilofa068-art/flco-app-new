@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.BroadcastStatus
 import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
@@ -94,6 +95,8 @@ import com.example.data.local.TournamentStatus
 import com.example.data.local.UserEntity
 import com.example.data.repository.FlcoRepository
 import kotlinx.coroutines.delay
+import com.example.ui.theme.BroadcastLiveRed
+import com.example.ui.theme.BroadcastReadyCyan
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
@@ -144,8 +147,8 @@ object ArenaModeCatalog {
         ),
         ArenaModeCategory(
             key = "pro_league",
-            title = "PRO LEAGUE",
-            matchKeys = listOf("Pro League", "BR Squad", "Squad"),
+            title = "PRO LEGEND",
+            matchKeys = listOf("Pro League", "Pro Legend", "BR Squad", "Squad"),
             imageRes = R.drawable.img_mode_pro_league_1797070992896,
             accentColor = CyberGold
         ),
@@ -235,7 +238,8 @@ object ArenaModeCatalog {
         mode.contains("Free Match", ignoreCase = true) -> "Free"
         mode.contains("4v4", ignoreCase = true) || mode.contains("4 VS 4", ignoreCase = true) -> "4v4"
         mode.contains("Clash Squad", ignoreCase = true) -> "Clash Squad"
-        mode.contains("Squad", ignoreCase = true) || mode.contains("Pro League", ignoreCase = true) -> "Squad"
+        mode.contains("Pro Legend", ignoreCase = true) || mode.contains("Pro League", ignoreCase = true) -> "Pro Legend"
+        mode.contains("Squad", ignoreCase = true) -> "Squad"
         mode.contains("Duo", ignoreCase = true) -> "Duo"
         mode.contains("Lone Wolf", ignoreCase = true) -> "1v1"
         mode.contains("One Tap", ignoreCase = true) -> "One Tap"
@@ -1008,7 +1012,11 @@ private fun FlcoMatchCard(
                             border = BorderStroke(1.dp, NeonEmerald)
                         ) {
                             Text(
-                                text = "Slot #${userRegistration.slotNumber}",
+                                text = if (userRegistration.teamShortName.isNotBlank()) {
+                                    "[${userRegistration.teamShortName}] #${userRegistration.slotNumber}"
+                                } else {
+                                    "Slot #${userRegistration.slotNumber}"
+                                },
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelMedium,
@@ -1090,6 +1098,28 @@ private fun FlcoMatchCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = CrimsonAlert,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (tournament.broadcastStatus == BroadcastStatus.READY ||
+                        tournament.broadcastStatus == BroadcastStatus.LIVE
+                    ) {
+                        val bColor = if (tournament.broadcastStatus == BroadcastStatus.LIVE) {
+                            BroadcastLiveRed
+                        } else {
+                            BroadcastReadyCyan
+                        }
+                        Surface(
+                            color = SlateSurfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, bColor.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = "Broadcast: ${tournament.broadcastStatus}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = bColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }

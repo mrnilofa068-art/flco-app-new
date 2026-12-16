@@ -62,6 +62,7 @@
         "walletBalance": { "type": "number" },
         "totalWon": { "type": "number" },
         "matchesPlayed": { "type": "integer" },
+        "totalKills": { "type": "integer" },
         "referralCode": { "type": "string" },
         "referredByAuthUid": { "type": "string" },
         "referredByUserId": { "type": "string" },
@@ -74,6 +75,10 @@
         "banned": { "type": "boolean" },
         "banReason": { "type": "string" },
         "bannedAt": { "type": "string", "format": "date-time" },
+        "profileImageBase64": { "type": "string" },
+        "proBadgeEnabled": { "type": "boolean" },
+        "proBadgeGrantedBy": { "type": "string" },
+        "proBadgeGrantedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -115,9 +120,28 @@
         "matchesPlayed": { "type": "integer" },
         "totalWon": { "type": "number" },
         "monthlyWon": { "type": "number" },
+        "totalKills": { "type": "integer" },
+        "profileImageBase64": { "type": "string" },
+        "proBadgeEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authUid", "userId", "playerName", "matchesPlayed", "totalWon", "monthlyWon", "updatedAt"]
+    },
+    "BadgeAuditLog": {
+      "title": "BadgeAuditLog",
+      "description": "Immutable Admin audit log recording every FALCO PRO badge grant and revocation.",
+      "type": "object",
+      "properties": {
+        "targetAuthUid": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetPlayerName": { "type": "string" },
+        "action": { "type": "string", "enum": ["GRANTED", "REVOKED"] },
+        "reason": { "type": "string" },
+        "adminAuthUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetAuthUid", "targetUserId", "targetPlayerName", "action", "reason", "adminAuthUid", "adminEmail", "createdAt"]
     },
     "GiftTransfer": {
       "title": "GiftTransfer",
@@ -143,7 +167,7 @@
         "roomSerialNumber": { "type": "integer" },
         "mode": {
           "type": "string",
-          "enum": ["BR Solo", "BR Duo", "BR Squad", "Pro League", "Survival", "CS 4v4", "Clash Squad", "Lone Wolf", "One Tap Only", "CS Headshot", "Lose 2 Win", "Free Match"]
+          "enum": ["BR Solo", "BR Duo", "BR Squad", "Pro League", "Pro Legend", "Survival", "CS 4v4", "Clash Squad", "Lone Wolf", "One Tap Only", "CS Headshot", "Lose 2 Win", "Free Match"]
         },
         "mapName": { "type": "string", "enum": ["Bermuda", "Purgatory", "Kalahari", "Nexterra"] },
         "entryFee": { "type": "number" },
@@ -157,6 +181,8 @@
         "roomId": { "type": "string" },
         "roomPassword": { "type": "string" },
         "rulesSummary": { "type": "string" },
+        "liveStreamUrl": { "type": "string" },
+        "broadcastStatus": { "type": "string", "enum": ["OFFLINE", "READY", "LIVE", "ENDED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -195,6 +221,14 @@
         "entryFeePaid": { "type": "number" },
         "killsAwarded": { "type": "integer" },
         "prizeWon": { "type": "number" },
+        "teamId": { "type": "string" },
+        "teamShortName": { "type": "string" },
+        "teamFullName": { "type": "string" },
+        "teamLogoUrl": { "type": "string" },
+        "teamApprovalStatus": { "type": "string", "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"] },
+        "placementPoints": { "type": "integer" },
+        "totalPoints": { "type": "integer" },
+        "teamRanking": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -329,6 +363,10 @@
     "/verified_payment_tokens/{tokenId}": {
       "schema": { "$ref": "#/entities/VerifiedPaymentToken" },
       "description": "Admin-saved TrxID tokens keyed by method_trxId for auto-credit verification."
+    },
+    "/badge_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/BadgeAuditLog" },
+      "description": "Admin audit trail of FALCO PRO badge grants and revocations."
     }
   }
 }

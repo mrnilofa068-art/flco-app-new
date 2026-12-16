@@ -81,8 +81,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.PlayerPublicAppearance
 import com.example.data.local.PromoBannerEntity
 import com.example.data.local.RegistrationEntity
+import com.example.data.local.TeamApprovalStatus
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
 import com.example.data.local.UserEntity
@@ -100,13 +102,24 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.NeonEmeraldContainer
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ProBadgeBlack
+import com.example.ui.theme.ProBadgeGold
+import com.example.ui.theme.ProBadgeGoldBright
+import com.example.ui.theme.ProBadgeRed
 import com.example.ui.theme.SlateOutline
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SlateSurfaceElevated
 import com.example.ui.theme.SlateSurfaceHighlight
+import com.example.ui.theme.TeamApprovedGreen
+import com.example.ui.theme.TeamPendingAmber
+import com.example.ui.theme.TeamRejectedRed
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.util.FalcoProBadge
+import com.example.util.PlayerNameWithProBadge
+import com.example.util.PlayerProfileAvatar
+import com.example.util.TeamCrestEmblem
 import com.example.util.observeTapSound
 
 import androidx.activity.compose.BackHandler
@@ -118,9 +131,10 @@ fun TournamentsLobbyScreen(
     userRegistrations: List<RegistrationEntity>,
     roomRosterRegistrations: List<RegistrationEntity>,
     promoBanners: List<PromoBannerEntity> = emptyList(),
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance> = emptyMap(),
     onSelectDashboardTournament: (String?) -> Unit,
-    onJoinTournament: (String, String, String, Int, List<String>, List<String>) -> Unit,
-    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> },
+    onJoinTournament: (String, String, String, Int, List<String>, List<String>, String, String, String) -> Unit,
+    onUpdateRoster: (String, String, String, List<String>, List<String>, String?) -> Unit = { _, _, _, _, _, _ -> },
     onNavigateToWallet: () -> Unit,
     onRefreshRoomClick: (String) -> Unit = {},
     onOpenRefer: () -> Unit = {},
@@ -196,8 +210,18 @@ fun TournamentsLobbyScreen(
             tournament = tournament,
             user = user,
             onDismiss = { joinTarget = null },
-            onConfirmJoin = { ign, ffUid, teamSize, teammateUids, teammateNames ->
-                onJoinTournament(tournament.id, ign, ffUid, teamSize, teammateUids, teammateNames)
+            onConfirmJoin = { ign, ffUid, teamSize, teammateUids, teammateNames, shortName, fullName, logoUrl ->
+                onJoinTournament(
+                    tournament.id,
+                    ign,
+                    ffUid,
+                    teamSize,
+                    teammateUids,
+                    teammateNames,
+                    shortName,
+                    fullName,
+                    logoUrl
+                )
                 joinTarget = null
             },
             onGoToWallet = {
@@ -223,6 +247,7 @@ fun TournamentsLobbyScreen(
             tournament = tournament,
             userRegistration = userRegistrations.firstOrNull { it.tournamentId == tournament.id },
             registrations = roomRosterRegistrations.filter { it.tournamentId == tournament.id },
+            playerAppearancesByUid = playerAppearancesByUid,
             currentUserAuthUid = user.authUid,
             onDismiss = {
                 detailsTarget = null
@@ -236,8 +261,8 @@ fun TournamentsLobbyScreen(
                 onSelectDashboardTournament(tournament.id)
                 onRefreshRoomClick(tournament.id)
             },
-            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames, logoUrl)
             }
         )
     }
@@ -246,13 +271,14 @@ fun TournamentsLobbyScreen(
         RoomRosterDashboardDialog(
             tournament = tournament,
             registrations = roomRosterRegistrations.filter { it.tournamentId == tournament.id },
+            playerAppearancesByUid = playerAppearancesByUid,
             currentUserAuthUid = user.authUid,
             onDismiss = {
                 rosterTarget = null
                 onSelectDashboardTournament(null)
             },
-            onUpdateRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames)
+            onUpdateRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(tournament.id, ign, ffUid, mateUids, mateNames, logoUrl)
             }
         )
     }
@@ -312,9 +338,12 @@ fun JoinTournamentDialog(
     tournament: TournamentEntity,
     user: UserEntity,
     onDismiss: () -> Unit,
-    onConfirmJoin: (String, String, Int, List<String>, List<String>) -> Unit,
+    onConfirmJoin: (String, String, Int, List<String>, List<String>, String, String, String) -> Unit,
     onGoToWallet: () -> Unit
 ) {
+    val isProLegend = remember(tournament.mode) {
+        FlcoRepository.isProLegendMode(tournament.mode)
+    }
     val requiredTeamSize = remember(tournament.id, tournament.mode) {
         FlcoRepository.requiredTeamSizeForMode(tournament.mode)
     }
@@ -327,6 +356,9 @@ fun JoinTournamentDialog(
             FlcoRepository.isValidFreeFireName(user.playerName) &&
             !user.playerName.startsWith("Player ", ignoreCase = true)
     }
+    var teamShortName by remember(tournament.id) { mutableStateOf("") }
+    var teamFullName by remember(tournament.id) { mutableStateOf("") }
+    var teamLogoUrl by remember(tournament.id) { mutableStateOf("") }
     var name1 by remember(tournament.id) {
         mutableStateOf(if (hasSavedCustomName) user.playerName.replace(",", " ").trim() else "")
     }
@@ -374,11 +406,37 @@ fun JoinTournamentDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Entry Fee: ৳${totalFee.toInt()} • Wallet Balance: ৳${user.walletBalance.toInt()}",
-                    color = if (hasEnoughBalance) NeonEmerald else CrimsonAlert,
-                    style = MaterialTheme.typography.labelLarge
-                )
+                Surface(
+                    color = if (hasEnoughBalance) NeonEmeraldContainer else CrimsonContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasEnoughBalance) NeonEmerald.copy(alpha = 0.6f) else CrimsonAlert.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (totalFee <= 0.0) {
+                                "Joining Fee: FREE • Wallet Balance: ৳${user.walletBalance.toInt()}"
+                            } else {
+                                "Current Joining Fee: ৳${totalFee.toInt()} • Wallet: ৳${user.walletBalance.toInt()}"
+                            },
+                            color = if (hasEnoughBalance) NeonEmerald else CrimsonAlert,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            text = "Fee is set dynamically by Admin per match and confirmed after wallet payment.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
 
                 Surface(
                     color = CyberGoldContainer,
@@ -412,6 +470,93 @@ fun JoinTournamentDialog(
                     )
                 } else {
                     Text(text = tournament.rulesSummary, style = MaterialTheme.typography.bodyMedium)
+
+                    if (isProLegend) {
+                        val isShortErr = submitAttempted && !FlcoRepository.isValidTeamShortName(teamShortName)
+                        val isFullErr = submitAttempted && !FlcoRepository.isValidTeamFullName(teamFullName)
+                        Surface(
+                            color = SlateSurfaceElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isShortErr || isFullErr) CrimsonAlert.copy(alpha = 0.85f) else CyberGold.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    TeamCrestEmblem(
+                                        teamShortName = teamShortName.ifBlank { "TAG" },
+                                        teamLogoUrl = teamLogoUrl,
+                                        size = 38.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "PRO LEGEND TEAM IDENTITY",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CyberGold
+                                        )
+                                        Text(
+                                            text = "Short Name appears on scoreboards; Full Name on official team records.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = teamShortName,
+                                    onValueChange = { incoming ->
+                                        teamShortName = FlcoRepository.normalizeTeamShortName(incoming)
+                                        dialogError = null
+                                    },
+                                    label = { Text("TEAM SHORT NAME * (2–8 chars)") },
+                                    placeholder = { Text("Example: REC") },
+                                    isError = isShortErr,
+                                    supportingText = if (isShortErr) {
+                                        { Text("2–8 uppercase letters/numbers required (unique in this match)", color = CrimsonAlert) }
+                                    } else null,
+                                    singleLine = true,
+                                    colors = flcoFieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("join_team_short_input")
+                                )
+                                OutlinedTextField(
+                                    value = teamFullName,
+                                    onValueChange = { incoming ->
+                                        teamFullName = incoming.replace("\r", "").replace("\n", "").take(60)
+                                        dialogError = null
+                                    },
+                                    label = { Text("TEAM FULL NAME * (Official)") },
+                                    placeholder = { Text("Example: Royal Sports Club") },
+                                    isError = isFullErr,
+                                    supportingText = if (isFullErr) {
+                                        { Text("Enter your official team full name (2–60 chars)", color = CrimsonAlert) }
+                                    } else null,
+                                    singleLine = true,
+                                    colors = flcoFieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("join_team_full_input")
+                                )
+                                OutlinedTextField(
+                                    value = teamLogoUrl,
+                                    onValueChange = { incoming ->
+                                        teamLogoUrl = incoming.replace("\r", "").replace("\n", "").trim().take(240)
+                                        dialogError = null
+                                    },
+                                    label = { Text("Team Logo URL (Optional)") },
+                                    placeholder = { Text("https://... (png/jpg)") },
+                                    singleLine = true,
+                                    colors = flcoFieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("join_team_logo_input")
+                                )
+                            }
+                        }
+                    }
 
                     JoinPlayerInputSection(
                         playerNumber = 1,
@@ -487,12 +632,19 @@ fun JoinTournamentDialog(
                 Button(
                     onClick = {
                         submitAttempted = true
+                        val cleanShort = FlcoRepository.normalizeTeamShortName(teamShortName)
+                        val cleanFull = teamFullName.replace(",", " ").trim()
+                        val cleanLogo = teamLogoUrl.trim()
                         val cleanName1 = name1.replace(",", " ").trim()
                         val cleanUid1 = uid1.replace(",", "").trim()
                         val cleanMateNames = selectedTeammateNames.map { it.replace(",", " ").trim() }
                         val cleanMateUids = selectedTeammateUids.map { it.replace(",", "").trim() }
                         val allUids = listOf(cleanUid1) + cleanMateUids
                         when {
+                            isProLegend && !FlcoRepository.isValidTeamShortName(cleanShort) ->
+                                dialogError = "TEAM SHORT NAME must be 2–8 letters/numbers (example: REC)."
+                            isProLegend && !FlcoRepository.isValidTeamFullName(cleanFull) ->
+                                dialogError = "TEAM FULL NAME must be 2–60 characters (example: Royal Sports Club)."
                             !FlcoRepository.isValidFreeFireName(cleanName1) ->
                                 dialogError = "অবশ্যই Player 1 এর Free Fire Game ID Name (কমপক্ষে ২ অক্ষর) দিন।"
                             !FlcoRepository.isValidFreeFireUid(cleanUid1) ->
@@ -508,7 +660,10 @@ fun JoinTournamentDialog(
                                 cleanUid1,
                                 requiredTeamSize,
                                 cleanMateUids,
-                                cleanMateNames
+                                cleanMateNames,
+                                if (isProLegend) cleanShort else "",
+                                if (isProLegend) cleanFull else "",
+                                if (isProLegend) cleanLogo else ""
                             )
                         }
                     },
@@ -722,7 +877,7 @@ fun EditRegistrationRosterDialog(
     tournament: TournamentEntity,
     registration: RegistrationEntity,
     onDismiss: () -> Unit,
-    onSaveRoster: (String, String, List<String>, List<String>) -> Unit
+    onSaveRoster: (String, String, List<String>, List<String>, String?) -> Unit
 ) {
     val initialRoster = remember(
         registration.id,
@@ -734,7 +889,13 @@ fun EditRegistrationRosterDialog(
     val requiredTeamSize = remember(registration.teamSize, initialRoster.size) {
         maxOf(registration.teamSize, initialRoster.size).coerceIn(1, 4)
     }
+    val hasTeamIdentity = remember(tournament.mode, registration.teamShortName, registration.teamFullName) {
+        FlcoRepository.isProLegendMode(tournament.mode) ||
+            registration.teamShortName.isNotBlank() ||
+            registration.teamFullName.isNotBlank()
+    }
 
+    var teamLogoUrl by remember(registration.id) { mutableStateOf(registration.teamLogoUrl) }
     var name1 by remember(registration.id) {
         mutableStateOf(initialRoster.getOrNull(0)?.name.orEmpty().ifBlank { registration.inGameName })
     }
@@ -858,6 +1019,57 @@ fun EditRegistrationRosterDialog(
                     }
                 }
 
+                if (hasTeamIdentity) {
+                    Surface(
+                        color = SlateSurfaceElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TeamCrestEmblem(
+                                    teamShortName = registration.teamShortName.ifBlank { "TEAM" },
+                                    teamLogoUrl = teamLogoUrl,
+                                    size = 36.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = buildString {
+                                            if (registration.teamShortName.isNotBlank()) {
+                                                append("[${registration.teamShortName}] ")
+                                            }
+                                            append(registration.teamFullName.ifBlank { "PRO LEGEND Team" })
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Team name status: ${registration.teamApprovalStatus} (Admin controlled)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyberGold
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = teamLogoUrl,
+                                onValueChange = { teamLogoUrl = it.replace("\r", "").replace("\n", "").trim().take(240) },
+                                label = { Text("Team Logo URL (Optional)") },
+                                singleLine = true,
+                                colors = flcoFieldColors(),
+                                modifier = Modifier.fillMaxWidth().testTag("edit_roster_team_logo_input")
+                            )
+                        }
+                    }
+                }
+
                 JoinPlayerInputSection(
                     playerNumber = 1,
                     subtitle = if (requiredTeamSize == 1) "Solo Player (Required)" else "Squad Leader / You (Required)",
@@ -955,7 +1167,8 @@ fun EditRegistrationRosterDialog(
                             cleanName1,
                             cleanUid1,
                             cleanMateUids,
-                            cleanMateNames
+                            cleanMateNames,
+                            if (hasTeamIdentity) teamLogoUrl.trim() else null
                         )
                     }
                 },
@@ -977,6 +1190,7 @@ fun RoomRosterSquadCard(
     isMySquad: Boolean,
     modeLabel: String,
     fallbackNumber: Int = 1,
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance> = emptyMap(),
     canEditRoster: Boolean = false,
     showEditStatus: Boolean = false,
     onEditRosterClick: (() -> Unit)? = null
@@ -986,6 +1200,13 @@ fun RoomRosterSquadCard(
     val effectiveTeamSize = maxOf(registration.teamSize, roster.size)
     val displaySlot = if (registration.slotNumber > 0) registration.slotNumber else fallbackNumber.coerceAtLeast(1)
     val accentColor = if (isMySquad) NeonEmerald else CyberGold
+    val leaderAppearance = playerAppearancesByUid[registration.authUid]
+    val hasTeamIdentity = registration.teamShortName.isNotBlank() || registration.teamFullName.isNotBlank()
+    val approvalColor = when (registration.teamApprovalStatus) {
+        TeamApprovalStatus.APPROVED -> TeamApprovedGreen
+        TeamApprovalStatus.REJECTED -> TeamRejectedRed
+        else -> TeamPendingAmber
+    }
 
     if (effectiveTeamSize <= 1) {
         val player = roster.firstOrNull()
@@ -1027,17 +1248,23 @@ fun RoomRosterSquadCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 4.dp, height = 22.dp)
+                                .size(width = 4.dp, height = 26.dp)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(accentColor)
                         )
-                        Text(
-                            text = "${FlcoRepository.toBengaliDigits(displaySlot)}+$playerName",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        PlayerProfileAvatar(
+                            profileImageBase64 = leaderAppearance?.profileImageBase64.orEmpty(),
+                            fallbackName = playerName,
+                            size = 28.dp,
+                            showProBadge = leaderAppearance?.proBadgeEnabled == true,
+                            badgeSize = 11.dp
+                        )
+                        PlayerNameWithProBadge(
+                            name = "${FlcoRepository.toBengaliDigits(displaySlot)}+$playerName",
+                            proBadgeEnabled = leaderAppearance?.proBadgeEnabled == true,
+                            textStyle = MaterialTheme.typography.titleSmall,
+                            textColor = TextPrimary,
+                            badgeSize = 16.dp,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (isMySquad) {
@@ -1103,7 +1330,6 @@ fun RoomRosterSquadCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Stylish Team Header Box Strip (e.g., "১. টিম")
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1121,33 +1347,84 @@ fun RoomRosterSquadCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Groups,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "${FlcoRepository.toBengaliDigits(displaySlot)}. টিম",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accentColor
-                        )
-                        Surface(
-                            color = SlateSurfaceHighlight,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, CyanTactical.copy(alpha = 0.4f))
-                        ) {
-                            Text(
-                                text = teamTypeTag,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = CyanTactical,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        if (hasTeamIdentity) {
+                            TeamCrestEmblem(
+                                teamShortName = registration.teamShortName.ifBlank { "T$displaySlot" },
+                                teamLogoUrl = registration.teamLogoUrl,
+                                size = 32.dp
                             )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (registration.teamShortName.isNotBlank()) {
+                                    Surface(
+                                        color = ProBadgeBlack,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, ProBadgeGold)
+                                    ) {
+                                        Text(
+                                            text = registration.teamShortName,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = ProBadgeGoldBright,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (registration.teamFullName.isNotBlank()) {
+                                        registration.teamFullName
+                                    } else {
+                                        "${FlcoRepository.toBengaliDigits(displaySlot)}. টিম"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = accentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Slot #$displaySlot • $teamTypeTag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                                if (hasTeamIdentity) {
+                                    Surface(
+                                        color = SlateSurfaceHighlight,
+                                        shape = RoundedCornerShape(5.dp),
+                                        border = BorderStroke(1.dp, approvalColor.copy(alpha = 0.7f))
+                                    ) {
+                                        Text(
+                                            text = registration.teamApprovalStatus,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = approvalColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1175,6 +1452,33 @@ fun RoomRosterSquadCard(
                     }
                 }
 
+                if (registration.computedTotalPoints() > 0 || registration.teamRanking > 0) {
+                    HorizontalDivider(color = SlateOutline.copy(alpha = 0.45f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(SlateSurfaceHighlight.copy(alpha = 0.65f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Kills: ${registration.killsAwarded} • Place: ${registration.placementPoints}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanTactical
+                        )
+                        Text(
+                            text = "Total: ${registration.computedTotalPoints()} pts" +
+                                if (registration.teamRanking > 0) " • Rank #${registration.teamRanking}" else "",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyberGold
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = SlateOutline.copy(alpha = 0.65f))
 
                 Column(
@@ -1185,6 +1489,7 @@ fun RoomRosterSquadCard(
                 ) {
                     roster.forEachIndexed { idx, member ->
                         val memberUid = member.ffUid.ifBlank { "-" }
+                        val isLeader = idx == 0
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1192,17 +1497,31 @@ fun RoomRosterSquadCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${FlcoRepository.toBengaliDigits(member.number)}+${member.name}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(end = 10.dp)
-                            )
+                                    .padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isLeader && leaderAppearance != null) {
+                                    PlayerProfileAvatar(
+                                        profileImageBase64 = leaderAppearance.profileImageBase64,
+                                        fallbackName = member.name,
+                                        size = 24.dp,
+                                        showProBadge = leaderAppearance.proBadgeEnabled,
+                                        badgeSize = 10.dp
+                                    )
+                                }
+                                PlayerNameWithProBadge(
+                                    name = "${FlcoRepository.toBengaliDigits(member.number)}+${member.name}",
+                                    proBadgeEnabled = isLeader && (leaderAppearance?.proBadgeEnabled == true),
+                                    textStyle = MaterialTheme.typography.titleSmall,
+                                    textColor = TextPrimary,
+                                    badgeSize = 15.dp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
                             Surface(
                                 color = SlateSurfaceHighlight,
                                 shape = RoundedCornerShape(8.dp),
@@ -1228,7 +1547,7 @@ fun RoomRosterSquadCard(
                                 )
                             }
                         }
-                    if (idx < roster.lastIndex) {
+                        if (idx < roster.lastIndex) {
                             HorizontalDivider(color = SlateOutline.copy(alpha = 0.35f))
                         }
                     }
@@ -1312,9 +1631,10 @@ private fun SquadCardRosterEditFooter(
 fun RoomRosterDashboardDialog(
     tournament: TournamentEntity,
     registrations: List<RegistrationEntity>,
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance> = emptyMap(),
     currentUserAuthUid: String,
     onDismiss: () -> Unit,
-    onUpdateRoster: (String, String, List<String>, List<String>) -> Unit = { _, _, _, _ -> }
+    onUpdateRoster: (String, String, List<String>, List<String>, String?) -> Unit = { _, _, _, _, _ -> }
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var editRosterTarget by remember(tournament.id) { mutableStateOf<RegistrationEntity?>(null) }
@@ -1365,7 +1685,7 @@ fun RoomRosterDashboardDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("Search FF Name, FF UID, or Slot") },
+                    label = { Text("Search Team, FF Name, FF UID, or Slot") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
                     singleLine = true,
                     colors = flcoFieldColors(),
@@ -1390,6 +1710,7 @@ fun RoomRosterDashboardDialog(
                             isMySquad = isMySquad,
                             modeLabel = tournament.mode,
                             fallbackNumber = index + 1,
+                            playerAppearancesByUid = playerAppearancesByUid,
                             canEditRoster = isMySquad && canEditRoster,
                             showEditStatus = isMySquad,
                             onEditRosterClick = { editRosterTarget = reg }
@@ -1413,8 +1734,8 @@ fun RoomRosterDashboardDialog(
             tournament = tournament,
             registration = reg,
             onDismiss = { editRosterTarget = null },
-            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(ign, ffUid, mateUids, mateNames)
+            onSaveRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(ign, ffUid, mateUids, mateNames, logoUrl)
                 editRosterTarget = null
             }
         )
@@ -1428,8 +1749,9 @@ fun MyMatchesScreen(
     userRegistrations: List<RegistrationEntity>,
     roomRosterRegistrations: List<RegistrationEntity>,
     selectedDashboardTournamentId: String?,
+    playerAppearancesByUid: Map<String, PlayerPublicAppearance> = emptyMap(),
     onSelectDashboardTournament: (String?) -> Unit,
-    onUpdateRoster: (String, String, String, List<String>, List<String>) -> Unit = { _, _, _, _, _ -> }
+    onUpdateRoster: (String, String, String, List<String>, List<String>, String?) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     var subTab by remember { mutableIntStateOf(0) } // 0 = My Joined, 1 = Room Dashboard
     var selectedRoom by remember { mutableStateOf<Pair<TournamentEntity, RegistrationEntity>?>(null) }
@@ -1586,6 +1908,44 @@ fun MyMatchesScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
+                                if (reg.teamShortName.isNotBlank() || reg.teamFullName.isNotBlank()) {
+                                    Surface(
+                                        color = SlateSurfaceElevated,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            TeamCrestEmblem(
+                                                teamShortName = reg.teamShortName.ifBlank { "TEAM" },
+                                                teamLogoUrl = reg.teamLogoUrl,
+                                                size = 34.dp
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = buildString {
+                                                        if (reg.teamShortName.isNotBlank()) append("[${reg.teamShortName}] ")
+                                                        append(reg.teamFullName.ifBlank { "Registered Team" })
+                                                    },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CyberGold
+                                                )
+                                                Text(
+                                                    text = "Team Status: ${reg.teamApprovalStatus}" +
+                                                        if (reg.teamRanking > 0) " • Rank #${reg.teamRanking} (${reg.computedTotalPoints()} pts)" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     MetricBox(
                                         label = if (reg.teamSize > 1) "SQUAD (${reg.teamSize}P)" else "SLOT",
@@ -1804,6 +2164,7 @@ fun MyMatchesScreen(
                                 isMySquad = isMySquad,
                                 modeLabel = tour.mode,
                                 fallbackNumber = index + 1,
+                                playerAppearancesByUid = playerAppearancesByUid,
                                 canEditRoster = isMySquad && canEditTourRoster,
                                 showEditStatus = isMySquad,
                                 onEditRosterClick = { editRosterTarget = tour to reg }
@@ -1824,8 +2185,8 @@ fun MyMatchesScreen(
             tournament = t,
             registration = r,
             onDismiss = { editRosterTarget = null },
-            onSaveRoster = { ign, ffUid, mateUids, mateNames ->
-                onUpdateRoster(t.id, ign, ffUid, mateUids, mateNames)
+            onSaveRoster = { ign, ffUid, mateUids, mateNames, logoUrl ->
+                onUpdateRoster(t.id, ign, ffUid, mateUids, mateNames, logoUrl)
                 editRosterTarget = null
             }
         )
